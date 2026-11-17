@@ -1,0 +1,48 @@
+# XcodeGen project definition for MusicApp (native iOS YouTube Music player
+# backed by Music Assistant + SendspinKit).
+# Generate the Xcode project with:  xcodegen generate
+# Requires: Xcode 26+ (Swift 6.2, needed by SendspinKit), iOS 17+ deployment.
+name: MusicApp
+options:
+  bundleIdPrefix: com.yachiyo
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  SendspinKit:
+    url: https://github.com/Sendspin/SendspinKit.git
+    exact: "1.0.1"
+targets:
+  MusicApp:
+    type: application
+    platform: iOS
+    sources:
+      - Sources/MusicApp
+    dependencies:
+      - package: SendspinKit
+    info:
+      path: Sources/MusicApp/Info.plist
+      properties:
+        CFBundleDisplayName: MusicApp
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        # Background audio so Sendspin playback continues with the screen off.
+        UIBackgroundModes:
+          - audio
+        # Local network access (the MA server lives on the home LAN / tailnet).
+        NSLocalNetworkUsageDescription: "ホームサーバー上の Music Assistant に接続するためにローカルネットワークへのアクセスが必要です。"
+        NSBonjourServices:
+          - _sendspin._tcp
+          - _music-assistant._tcp
+        # The MA server is reached over plain http/ws on the home network and
+        # tailnet only. This exception is scoped to local networking.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yachiyo.musicapp
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Manual
