@@ -10,7 +10,7 @@ options:
 packages:
   SendspinKit:
     url: https://github.com/Sendspin/SendspinKit.git
-    exact: "1.0.1"
+    from: "1.0.0"
 targets:
   MusicApp:
     type: application
