@@ -1,0 +1,64 @@
+name: Build unsigned IPA
+
+# Builds the app on a macOS runner WITHOUT any signing identity and packages
+# the .app into an unsigned .ipa (Payload layout). Install routes for an
+# unsigned IPA: SideStore / AltStore (free Apple ID, 7-day resign), a paid
+# Apple Developer account, or TrollStore-class tools where applicable.
+#
+# UNVERIFIED on a real runner: SendspinKit requires Swift 6.2 (Xcode 26+).
+# If the macos-15 image's newest Xcode is older, switch runs-on to a newer
+# image (e.g. macos-26) that ships Xcode 26.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls /Applications | grep -i xcode || true
+          NEWEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          echo "Selecting $NEWEST"
+          sudo xcode-select -s "$NEWEST/Contents/Developer"
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build (unsigned, generic iOS device)
+        run: |
+          xcodebuild \
+            -project MusicApp.xcodeproj \
+            -scheme MusicApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            clean build
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find build -name 'MusicApp.app' -type d | head -1)
+          echo "Packaging $APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -r MusicApp-unsigned.ipa Payload
+          ls -lh MusicApp-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MusicApp-unsigned-ipa
+          path: MusicApp-unsigned.ipa
