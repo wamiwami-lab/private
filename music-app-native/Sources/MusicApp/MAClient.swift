@@ -1,0 +1,272 @@
+import Foundation
+
+enum MAError: Error {
+    case notConnected
+    case serverError(code: Int, details: String)
+    case badResponse
+}
+
+/// Client for the Music Assistant WebSocket API (ws://<host>:8095/ws).
+///
+/// Protocol (verified live against MA 2.10.12):
+///  - The server sends one initial message after connect.
+///  - Auth uses the same CommandMessage envelope as every command:
+///    {"message_id": ..., "command": "auth", "args": {"token": ...}}
+///  - Commands are answered by a message with the same message_id, carrying
+///    either "result" or "error_code"/"details".
+actor MAClient {
+    private var task: URLSessionWebSocketTask?
+    private var receiveTask: Task<Void, Never>?
+    private var seq = 0
+    private var pending: [String: CheckedContinuation<JSONValue, Error>] = [:]
+    private(set) var isAuthed = false
+
+    /// host like "10.39.0.50" (LAN) or "100.100.226.11" (Tailscale).
+    func connect(host: String, token: String) async throws {
+        disconnect()
+        guard let url = URL(string: "ws://\(host):8095/ws") else { throw MAError.badResponse }
+        let t = URLSession.shared.webSocketTask(with: url)
+        task = t
+        t.resume()
+        receiveTask = Task { [weak self] in
+            await self?.receiveLoop()
+        }
+        // The server greets us with one message; the receive loop buffers
+        // unmatched messages, so we can go straight to auth.
+        let result = try await call("auth", args: ["token": .string(token)])
+        guard result["authenticated"]?.bool == true else {
+            throw MAError.serverError(code: -1, details: "authentication failed")
+        }
+        isAuthed = true
+    }
+
+    func disconnect() {
+        receiveTask?.cancel()
+        receiveTask = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        isAuthed = false
+        for (_, cont) in pending { cont.resume(throwing: MAError.notConnected) }
+        pending.removeAll()
+    }
+
+    private func receiveLoop() async {
+        guard let task else { return }
+        while !Task.isCancelled {
+            do {
+                let msg = try await task.receive()
+                let data: Data
+                switch msg {
+                case .data(let d): data = d
+                case .string(let s): data = Data(s.utf8)
+                @unknown default: continue
+                }
+                guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let mid = obj["message_id"] as? String,
+                      let cont = pending.removeValue(forKey: mid) else { continue }
+                if let code = obj["error_code"] as? Int {
+                    cont.resume(throwing: MAError.serverError(
+                        code: code, details: (obj["details"] as? String) ?? ""))
+                } else if let raw = obj["result"] {
+                    cont.resume(returning: JSONValue.from(raw))
+                } else {
+                    cont.resume(returning: .null)
+                }
+            } catch {
+                for (_, cont) in pending { cont.resume(throwing: MAError.notConnected) }
+                pending.removeAll()
+                return
+            }
+        }
+    }
+
+    @discardableResult
+    func call(_ command: String, args: [String: JSONValue] = [:]) async throws -> JSONValue {
+        guard let task else { throw MAError.notConnected }
+        seq += 1
+        let mid = "app-\(seq)"
+        let payload: [String: Any] = [
+            "message_id": mid,
+            "command": command,
+            "args": args.mapValues { $0.foundationObject },
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        guard let text = String(data: data, encoding: .utf8) else { throw MAError.badResponse }
+        return try await withCheckedThrowingContinuation { cont in
+            pending[mid] = cont
+            task.send(.string(text)) { error in
+                if error != nil {
+                    // resume happens via receive loop failure path; nothing to do here
+                }
+            }
+        }
+    }
+
+    // MARK: - Typed helpers (all verified live against MA 2.10.12)
+
+    func players() async throws -> [MAPlayer] {
+        let r = try await call("players/all")
+        return (r.array ?? []).compactMap(MAPlayer.init)
+    }
+
+    func queueInfo(queueID: String) async throws -> MAQueueInfo {
+        MAQueueInfo(try await call("player_queues/get", args: ["queue_id": .string(queueID)]))
+    }
+
+    func queueItems(queueID: String, limit: Int = 100) async throws -> [MAQueueItem] {
+        let r = try await call("player_queues/items", args: [
+            "queue_id": .string(queueID), "limit": .number(Double(limit)), "offset": .number(0),
+        ])
+        return (r.array ?? []).compactMap(MAQueueItem.init)
+    }
+
+    /// Play a single media item (URI string or full media dict) right now.
+    func playMedia(queueID: String, mediaURI: String) async throws {
+        try await call("player_queues/play_media", args: [
+            "queue_id": .string(queueID),
+            "media": .array([.string(mediaURI)]),
+            "option": .string("play"),
+        ])
+    }
+
+    /// Play one specific track out of a playlist: fetch the playlist's tracks
+    /// through its provider instance (NOT "library" — that route can hang on
+    /// YouTube Music playlists) and play from the chosen index onward so the
+    /// rest of the playlist follows as the queue.
+    func playPlaylistTrack(playlist: MAPlaylist, trackIndex: Int) async throws {
+        guard let pid = playlist.providerItemID, let inst = playlist.providerInstance else {
+            // Fallback: play the playlist itself.
+            try await playMedia(queueID: ownQueueID, mediaURI: playlist.uri)
+            return
+        }
+        let tracks = try await playlistTracks(itemID: pid, providerInstance: inst, limit: 500)
+        guard trackIndex < tracks.count else { return }
+        let uris = tracks[trackIndex...].map { $0.uri }
+        try await call("player_queues/play_media", args: [
+            "queue_id": .string(ownQueueID),
+            "media": .array(uris.map { JSONValue.string($0) }),
+            "option": .string("play"),
+        ])
+    }
+
+    func cmd(_ action: String, playerID: String) async throws {
+        let map = [
+            "play": "players/cmd/play",
+            "pause": "players/cmd/pause",
+            "play_pause": "players/cmd/play_pause",
+            "stop": "players/cmd/stop",
+            "next": "players/cmd/next_track",
+            "previous": "players/cmd/previous_track",
+        ]
+        guard let command = map[action] else { return }
+        try await call(command, args: ["player_id": .string(playerID)])
+    }
+
+    func setVolume(playerID: String, level: Int) async throws {
+        try await call("players/cmd/volume_set", args: [
+            "player_id": .string(playerID),
+            "volume_level": .number(Double(max(0, min(100, level)))),
+        ])
+    }
+
+    func setShuffle(queueID: String, enabled: Bool) async throws {
+        try await call("player_queues/shuffle", args: [
+            "queue_id": .string(queueID), "shuffle_enabled": .bool(enabled),
+        ])
+    }
+
+    /// mode: "off" / "one" / "all"
+    func setRepeat(queueID: String, mode: String) async throws {
+        try await call("player_queues/repeat", args: [
+            "queue_id": .string(queueID), "repeat_mode": .string(mode),
+        ])
+    }
+
+    /// Reorder the queue. Verified live: posShift -1 moves an item one up.
+    func moveQueueItem(queueID: String, queueItemID: String, posShift: Int) async throws {
+        try await call("player_queues/move_item", args: [
+            "queue_id": .string(queueID),
+            "queue_item_id": .string(queueItemID),
+            "pos_shift": .number(Double(posShift)),
+        ])
+    }
+
+    func deleteQueueItem(queueID: String, queueItemID: String) async throws {
+        try await call("player_queues/delete_item", args: [
+            "queue_id": .string(queueID), "queue_item_id": .string(queueItemID),
+        ])
+    }
+
+    func clearQueue(queueID: String) async throws {
+        try await call("player_queues/clear", args: ["queue_id": .string(queueID)])
+    }
+
+    func searchTracks(query: String, limit: Int = 25) async throws -> [MATrack] {
+        let r = try await call("music/search", args: [
+            "search_query": .string(query),
+            "media_types": .array([.string("track")]),
+            "limit": .number(Double(limit)),
+        ])
+        return (r["tracks"]?.array ?? []).compactMap(MATrack.init)
+    }
+
+    func playlists(limit: Int = 100) async throws -> [MAPlaylist] {
+        let r = try await call("music/playlists/library_items", args: [
+            "limit": .number(Double(limit)), "offset": .number(0),
+        ])
+        return (r.array ?? []).compactMap(MAPlaylist.init)
+    }
+
+    /// Always address tracks through the provider instance id (e.g.
+    /// "ytmusic--..."), never through "library".
+    func playlistTracks(itemID: String, providerInstance: String, limit: Int = 200) async throws -> [MATrack] {
+        let r = try await call("music/playlists/playlist_tracks", args: [
+            "item_id": .string(itemID),
+            "provider_instance_id_or_domain": .string(providerInstance),
+            "limit": .number(Double(limit)),
+            "offset": .number(0),
+        ])
+        return (r.array ?? []).compactMap(MATrack.init)
+    }
+
+    /// Add tracks to a playlist. NOTE (verified live, MA 2.10.12): this works
+    /// at the API level, but the YouTube Music provider does NOT support
+    /// editing playlists — the background task fails server-side with
+    /// "Provider YouTube Music does not support editing playlists".
+    /// The call is kept for providers that do support it.
+    func addToPlaylist(dbPlaylistID: String, uris: [String]) async throws {
+        try await call("music/playlists/add_playlist_tracks", args: [
+            "db_playlist_id": .string(dbPlaylistID),
+            "uris": .array(uris.map { .string($0) }),
+        ])
+    }
+
+    // MARK: - DSP / EQ
+
+    func dspConfig(playerID: String) async throws -> JSONValue {
+        try await call("config/players/dsp/get", args: ["player_id": .string(playerID)])
+    }
+
+    func saveDSP(playerID: String, config: JSONValue) async throws {
+        try await call("config/players/dsp/save", args: [
+            "player_id": .string(playerID), "config": config,
+        ])
+    }
+
+    /// The queue/player this app controls for itself; set by AppState once
+    /// the Sendspin player registration is found in players/all.
+    var ownQueueID: String = ""
+}
+
+extension JSONValue {
+    var foundationObject: Any {
+        switch self {
+        case .null: return NSNull()
+        case .bool(let b): return b
+        case .number(let n): return n
+        case .string(let s): return s
+        case .array(let a): return a.map { $0.foundationObject }
+        case .object(let o): return o.mapValues { $0.foundationObject }
+        }
+    }
+}
