@@ -236,17 +236,68 @@ actor MAClient {
         try await call("player_queues/clear", args: ["queue_id": .string(queueID)])
     }
 
-    func searchTracks(query: String, limit: Int = 25) async throws -> [MATrack] {
+    func searchTracks(query: String, limit: Int = 50) async throws -> [MATrack] {
         let r = try await call("music/search", args: [
             "search_query": .string(query),
             "media_types": .array([.string("track")]),
             "limit": .number(Double(limit)),
         ])
+        var tracks = (r["tracks"]?.array ?? []).compactMap(MATrack.init)
         // MA search can return the same track more than once (library +
         // provider copies share a URI); collapse duplicates so the result
-        // list does not look padded with repeats.
-        var seen = Set<String>()
-        return (r["tracks"]?.array ?? []).compactMap(MATrack.init).filter { seen.insert($0.uri).inserted }
+        // list does not look padded with repeats. Album and single copies
+        // of the same recording have different URIs, so also collapse on
+        // name + artists.
+        var seenURI = Set<String>()
+        tracks = tracks.filter { seenURI.insert($0.uri).inserted }
+        var seenKey = Set<String>()
+        tracks = tracks.filter {
+            seenKey.insert(Self.normalize($0.name) + "|" + Self.normalize($0.artists)).inserted
+        }
+        return Self.rankByRelevance(tracks, query: query)
+    }
+
+    /// Lowercase and strip spaces/punctuation for fuzzy comparisons.
+    private static func normalize(_ s: String) -> String {
+        s.lowercased().filter { !$0.isWhitespace && !"・-—()（）[]「」『』/\\\"'".contains($0) }
+    }
+
+    /// MA's own ordering pads the list with same-artist tracks and cover /
+    /// karaoke versions, which can bury the track the user actually typed.
+    /// Re-rank locally: title and artist token matches first, exact title
+    /// matches on top, cover/karaoke arrangements last (unless the query
+    /// itself asks for one). Stable for equal scores.
+    private static func rankByRelevance(_ tracks: [MATrack], query: String) -> [MATrack] {
+        let tokens = query.split(whereSeparator: { $0.isWhitespace || $0 == "、" })
+            .map { normalize(String($0)) }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return tracks }
+        let joinedQuery = normalize(query)
+        func score(_ t: MATrack) -> Int {
+            let name = normalize(t.name)
+            let artists = normalize(t.artists)
+            var s = 0
+            if name == joinedQuery { s += 100 }
+            for tok in tokens {
+                if name.contains(tok) { s += 10 }
+                if artists.contains(tok) { s += 15 }
+                if name == tok { s += 40 }
+            }
+            let wantsArrangement = tokens.contains {
+                ["カラオケ", "オルゴール", "カバー", "cover", "歌ってみた"].contains($0)
+            }
+            if !wantsArrangement,
+               ["カラオケ", "オルゴール", "カバー", "cover"].contains(where: { name.contains($0) }) {
+                s -= 25
+            }
+            return s
+        }
+        return tracks.enumerated()
+            .sorted { a, b in
+                let sa = score(a.element), sb = score(b.element)
+                return sa != sb ? sa > sb : a.offset < b.offset
+            }
+            .map { $0.element }
     }
 
     func playlists(limit: Int = 100) async throws -> [MAPlaylist] {
