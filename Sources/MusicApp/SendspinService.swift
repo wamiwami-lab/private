@@ -71,12 +71,20 @@ final class SendspinService: ObservableObject {
         if client != nil { disconnect() }
         do {
             let playerConfig = try PlayerConfiguration(
-                bufferCapacity: 1_048_576,
+                // Start-of-track tuning (2026-11-19): with a zero static
+                // delay and a 1 MB buffer, playback began before the clock
+                // sync settled, and the sync correction audibly bent the
+                // pitch for the first seconds of every track (with a
+                // reanchor jump mid-way). Give the stream a 1 s head start
+                // and a much deeper buffer, and prefer FLAC so the stream
+                // needs less bandwidth to stay ahead of playback.
+                bufferCapacity: 8_388_608,
                 supportedFormats: [
-                    try AudioFormatSpec(codec: .pcm, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .flac, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .opus, channels: 2, sampleRate: 48_000, bitDepth: 16),
-                ]
+                    try AudioFormatSpec(codec: .pcm, channels: 2, sampleRate: 48_000, bitDepth: 16),
+                ],
+                initialStaticDelayMs: 1000
             )
             let client = try SendspinClient(
                 clientId: Self.clientId,
