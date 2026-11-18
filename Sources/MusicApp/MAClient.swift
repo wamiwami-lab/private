@@ -242,13 +242,16 @@ actor MAClient {
     }
 
     func searchTracks(query: String, limit: Int = 25) async throws -> [MATrack] {
+        // Do NOT pass media_types: with a track-only filter, MA's YouTube
+        // Music search uses the "songs" catalogue and returns different
+        // results from the MA web UI. The UI's search omits the filter
+        // (general search) and its track section matches what we show when
+        // we omit it too (verified live, 2026-11-19). Shown exactly as MA
+        // returns them: no local re-ranking or de-duplication.
         let r = try await call("music/search", args: [
             "search_query": .string(query),
-            "media_types": .array([.string("track")]),
             "limit": .number(Double(limit)),
         ])
-        // Shown exactly as MA returns them (user preference, 2026-11-19):
-        // no local re-ranking or de-duplication.
         return (r["tracks"]?.array ?? []).compactMap(MATrack.init)
     }
 
