@@ -2,6 +2,7 @@ import SwiftUI
 
 struct NowPlayingView: View {
     @EnvironmentObject var state: AppState
+    @State private var showQueue = false
 
     var body: some View {
         NavigationStack {
@@ -40,6 +41,22 @@ struct NowPlayingView: View {
                 }
                 .font(.title3)
                 volumeRow
+                Button {
+                    showQueue = true
+                } label: {
+                    HStack {
+                        Image(systemName: "list.number")
+                        Text("キュー")
+                        Spacer()
+                        Text("\(state.queue.items) 曲")
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.up")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
                 Text(state.sendspin.statusText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -47,14 +64,8 @@ struct NowPlayingView: View {
             }
             .padding()
             .navigationTitle("MusicApp")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        state.selectedTab = 3
-                    } label: {
-                        Label("キュー", systemImage: "list.number")
-                    }
-                }
+            .sheet(isPresented: $showQueue) {
+                QueueView()
             }
         }
     }
@@ -71,7 +82,7 @@ struct NowPlayingView: View {
                 placeholderArt
             }
         }
-        .frame(width: 260, height: 260)
+        .frame(width: 340, height: 340)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .shadow(radius: 8)
     }
