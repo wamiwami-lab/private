@@ -76,12 +76,17 @@ final class SendspinService: ObservableObject {
                 // sync settled, and the sync correction audibly bent the
                 // pitch for the first seconds of every track (with a
                 // reanchor jump mid-way). Give the stream a 1 s head start
-                // and a much deeper buffer, and prefer FLAC so the stream
-                // needs less bandwidth to stay ahead of playback.
+                // and a much deeper buffer.
+                //
+                // Dropout tuning (same day, user-reported as top priority):
+                // prefer Opus. FLAC needs ~1 Mbps sustained; over a mobile
+                // Tailscale path that starves the ring buffer and the audio
+                // breaks up. Opus carries the same programme at a fraction
+                // of the bandwidth, so the 8 MB buffer covers minutes.
                 bufferCapacity: 8_388_608,
                 supportedFormats: [
-                    try AudioFormatSpec(codec: .flac, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .opus, channels: 2, sampleRate: 48_000, bitDepth: 16),
+                    try AudioFormatSpec(codec: .flac, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .pcm, channels: 2, sampleRate: 48_000, bitDepth: 16),
                 ],
                 initialStaticDelayMs: 1000
