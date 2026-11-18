@@ -14,12 +14,9 @@ struct ContentView: View {
             PlaylistsView()
                 .tabItem { Label("プレイリスト", systemImage: "music.note.list") }
                 .tag(2)
-            QueueView()
-                .tabItem { Label("キュー", systemImage: "list.number") }
-                .tag(3)
             SettingsView()
                 .tabItem { Label("設定", systemImage: "gearshape") }
-                .tag(4)
+                .tag(3)
         }
         .alert("エラー", isPresented: Binding(
             get: { state.errorText != nil },
