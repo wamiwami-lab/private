@@ -1,9 +1,18 @@
 import Foundation
 
-enum MAError: Error {
+enum MAError: Error, LocalizedError {
     case notConnected
     case serverError(code: Int, details: String)
     case badResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .notConnected: return "未接続です"
+        case .serverError(let code, let details):
+            return "サーバーエラー（code \(code)）: \(details)"
+        case .badResponse: return "不正な応答です"
+        }
+    }
 }
 
 /// Client for the Music Assistant WebSocket API (ws://<host>:8095/ws).
@@ -34,8 +43,12 @@ actor MAClient {
         // The server greets us with one message; the receive loop buffers
         // unmatched messages, so we can go straight to auth.
         let result = try await call("auth", args: ["token": .string(token)])
-        guard result["authenticated"]?.bool == true else {
-            throw MAError.serverError(code: -1, details: "authentication failed")
+        // MA answers a successful auth with {"authenticated": true, "user": {...}}.
+        // Accept either signal so a parsing quirk on one field cannot fail
+        // an otherwise good login; report the keys when both are missing.
+        guard result["authenticated"]?.bool == true || result["user"] != nil else {
+            let keys = result.object?.keys.sorted().joined(separator: ",") ?? "?"
+            throw MAError.serverError(code: -1, details: "authentication failed (result keys: \(keys))")
         }
         isAuthed = true
     }
