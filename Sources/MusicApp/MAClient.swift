@@ -185,13 +185,18 @@ actor MAClient {
     }
 
     func cmd(_ action: String, playerID: String) async throws {
+        // Next/previous are QUEUE commands in MA 2.10: players/cmd/next_track
+        // returns an error for this player and the queue does not move
+        // (verified live). The player's own queue_id equals its player_id.
+        if action == "next" || action == "previous" {
+            try await call("player_queues/\(action)", args: ["queue_id": .string(playerID)])
+            return
+        }
         let map = [
             "play": "players/cmd/play",
             "pause": "players/cmd/pause",
             "play_pause": "players/cmd/play_pause",
             "stop": "players/cmd/stop",
-            "next": "players/cmd/next_track",
-            "previous": "players/cmd/previous_track",
         ]
         guard let command = map[action] else { return }
         try await call(command, args: ["player_id": .string(playerID)])
