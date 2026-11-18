@@ -1,9 +1,18 @@
 import Foundation
 
-enum MAError: Error {
+enum MAError: Error, LocalizedError {
     case notConnected
     case serverError(code: Int, details: String)
     case badResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .notConnected: return "未接続です"
+        case .serverError(let code, let details):
+            return "サーバーエラー（code \(code)）: \(details)"
+        case .badResponse: return "不正な応答です"
+        }
+    }
 }
 
 /// Client for the Music Assistant WebSocket API (ws://<host>:8095/ws).
@@ -34,8 +43,12 @@ actor MAClient {
         // The server greets us with one message; the receive loop buffers
         // unmatched messages, so we can go straight to auth.
         let result = try await call("auth", args: ["token": .string(token)])
-        guard result["authenticated"]?.bool == true else {
-            throw MAError.serverError(code: -1, details: "authentication failed")
+        // MA answers a successful auth with {"authenticated": true, "user": {...}}.
+        // Accept either signal so a parsing quirk on one field cannot fail
+        // an otherwise good login; report the keys when both are missing.
+        guard result["authenticated"]?.bool == true || result["user"] != nil else {
+            let keys = result.object?.keys.sorted().joined(separator: ",") ?? "?"
+            throw MAError.serverError(code: -1, details: "authentication failed (result keys: \(keys))")
         }
         isAuthed = true
     }
@@ -73,6 +86,7 @@ actor MAClient {
                     cont.resume(returning: .null)
                 }
             } catch {
+                isAuthed = false
                 for (_, cont) in pending { cont.resume(throwing: MAError.notConnected) }
                 pending.removeAll()
                 return
@@ -99,6 +113,19 @@ actor MAClient {
                     // resume happens via receive loop failure path; nothing to do here
                 }
             }
+            // A dead socket (e.g. after iOS suspended the app) can leave a
+            // call waiting forever; fail it after a timeout so the app's
+            // reconnect path can rebuild the connection.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(20))
+                await self?.timeoutPending(mid)
+            }
+        }
+    }
+
+    private func timeoutPending(_ mid: String) {
+        if let cont = pending.removeValue(forKey: mid) {
+            cont.resume(throwing: MAError.notConnected)
         }
     }
 
@@ -122,10 +149,15 @@ actor MAClient {
 
     /// Play a single media item (URI string or full media dict) right now.
     func playMedia(queueID: String, mediaURI: String) async throws {
+        // A specific track was chosen: with queue shuffle on, MA shuffles
+        // the new items and a different track starts (same behaviour the
+        // user hit in Mobile MA). Turn shuffle off so the chosen track
+        // actually plays; it can be re-enabled from Now Playing.
+        try? await setShuffle(queueID: queueID, enabled: false)
         try await call("player_queues/play_media", args: [
             "queue_id": .string(queueID),
             "media": .array([.string(mediaURI)]),
-            "option": .string("play"),
+            "option": .string("replace"),
         ])
     }
 
@@ -141,11 +173,14 @@ actor MAClient {
         }
         let tracks = try await playlistTracks(itemID: pid, providerInstance: inst, limit: 500)
         guard trackIndex < tracks.count else { return }
+        // Same shuffle guard as playMedia: the tapped track must come
+        // first, not a shuffled neighbour.
+        try? await setShuffle(queueID: ownQueueID, enabled: false)
         let uris = tracks[trackIndex...].map { $0.uri }
         try await call("player_queues/play_media", args: [
             "queue_id": .string(ownQueueID),
             "media": .array(uris.map { JSONValue.string($0) }),
-            "option": .string("play"),
+            "option": .string("replace"),
         ])
     }
 
@@ -207,7 +242,11 @@ actor MAClient {
             "media_types": .array([.string("track")]),
             "limit": .number(Double(limit)),
         ])
-        return (r["tracks"]?.array ?? []).compactMap(MATrack.init)
+        // MA search can return the same track more than once (library +
+        // provider copies share a URI); collapse duplicates so the result
+        // list does not look padded with repeats.
+        var seen = Set<String>()
+        return (r["tracks"]?.array ?? []).compactMap(MATrack.init).filter { seen.insert($0.uri).inserted }
     }
 
     func playlists(limit: Int = 100) async throws -> [MAPlaylist] {

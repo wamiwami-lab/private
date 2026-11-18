@@ -12,11 +12,23 @@ struct QueueView: View {
                 ForEach(state.queueItems) { item in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(item.name).lineLimit(1)
-                            if item.duration > 0 {
-                                Text(formatDuration(item.duration))
-                                    .font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Text(item.name).lineLimit(1)
+                                    .fontWeight(item.queueItemID == state.queue.currentQueueItemID ? .bold : .regular)
+                                if item.queueItemID == state.queue.currentQueueItemID {
+                                    Image(systemName: "speaker.wave.2.fill")
+                                        .font(.caption).foregroundStyle(.blue)
+                                }
                             }
+                            HStack(spacing: 6) {
+                                if !item.artists.isEmpty {
+                                    Text(item.artists).lineLimit(1)
+                                }
+                                if item.duration > 0 {
+                                    Text(formatDuration(item.duration))
+                                }
+                            }
+                            .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "line.3.horizontal")
@@ -31,6 +43,7 @@ struct QueueView: View {
                 }
             }
             .navigationTitle("キュー")
+            .task { await state.refresh() }
             .toolbar {
                 EditButton()
                 Button("全消去", role: .destructive) {

@@ -43,6 +43,13 @@ enum JSONValue: Codable, Sendable {
 
     static func from(_ any: Any) -> JSONValue {
         switch any {
+        // JSONSerialization hands back NSNumber for both numbers and
+        // booleans, and an NSNumber holding `true` can slip past the
+        // `as Bool` branch below into the Int branch (becoming .number(1)).
+        // Classify NSNumber explicitly via its CF type id first.
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return .bool(n.boolValue) }
+            return .number(n.doubleValue)
         case let s as String: return .string(s)
         case let b as Bool: return .bool(b)
         case let i as Int: return .number(Double(i))
@@ -127,6 +134,7 @@ struct MAPlaylist: Identifiable, Sendable {
 struct MAQueueItem: Identifiable, Sendable {
     let queueItemID: String
     let name: String
+    let artists: String
     let duration: Int
     let uri: String?
 
@@ -136,6 +144,11 @@ struct MAQueueItem: Identifiable, Sendable {
         guard let qid = v["queue_item_id"]?.string else { return nil }
         self.queueItemID = qid
         self.name = v["name"]?.string ?? ""
+        if let arr = v["media_item"]?["artists"]?.array {
+            self.artists = arr.compactMap { $0["name"]?.string }.joined(separator: ", ")
+        } else {
+            self.artists = ""
+        }
         self.duration = v["duration"]?.int ?? 0
         self.uri = v["media_item"]?["uri"]?.string
     }
@@ -147,6 +160,7 @@ struct MAQueueInfo: Sendable {
     var repeatMode: String = "off"   // off / one / all
     var state: String = "idle"
     var currentItemName: String = ""
+    var currentQueueItemID: String = ""
     var currentItemArtist: String = ""
     var currentImageURL: String?
     var elapsed: Double = 0
@@ -160,6 +174,7 @@ struct MAQueueInfo: Sendable {
         elapsed = v["elapsed_time"]?.double ?? 0
         if let cur = v["current_item"] {
             currentItemName = cur["name"]?.string ?? ""
+            currentQueueItemID = cur["queue_item_id"]?.string ?? ""
             if let mi = cur["media_item"] {
                 if let arr = mi["artists"]?.array {
                     currentItemArtist = arr.compactMap { $0["name"]?.string }.joined(separator: ", ")

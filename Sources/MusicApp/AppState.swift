@@ -8,6 +8,9 @@ final class AppState: ObservableObject {
 
     @Published var isReady = false
     @Published var errorText: String?
+    /// Selected tab in ContentView (0 = Now Playing, 3 = Queue) so views
+    /// can jump between tabs, e.g. Now Playing -> Queue.
+    @Published var selectedTab = 0
     @Published var ownPlayer: MAPlayer?
     @Published var queue = MAQueueInfo(JSONValue.null)
     @Published var queueItems: [MAQueueItem] = []
@@ -49,6 +52,17 @@ final class AppState: ObservableObject {
             await ma.setOwnQueueID(mine.id)
             if let v = mine.volume { volume = Double(v) }
         }
+    }
+
+    /// iOS suspends the app when it is backgrounded and the sockets die.
+    /// On return to the foreground, verify both planes cheaply and rebuild
+    /// the connections if either is gone.
+    func reconnectIfNeeded() async {
+        if await ma.isAuthed, sendspin.isConnected,
+           (try? await ma.players()) != nil {
+            return
+        }
+        await connect()
     }
 
     private func startPolling() {
