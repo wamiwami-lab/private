@@ -7,18 +7,61 @@ struct PlaylistsView: View {
     var body: some View {
         NavigationStack {
             List(playlists) { playlist in
-                NavigationLink(playlist.name) {
+                NavigationLink {
                     PlaylistTracksView(playlist: playlist)
+                } label: {
+                    PlaylistRow(playlist: playlist)
                 }
             }
             .navigationTitle("プレイリスト")
-            .task {
-                playlists = (try? await state.ma.playlists()) ?? []
-            }
-            .refreshable {
-                playlists = (try? await state.ma.playlists()) ?? []
-            }
+            .task { await load() }
+            .refreshable { await load() }
         }
+    }
+
+    private func load() async {
+        let fetched = (try? await state.ma.playlists()) ?? []
+        // Most recently played first (timestamps recorded when a playlist
+        // is started from this app); never-played ones keep MA's order.
+        let lastPlayed = MAClient.playlistLastPlayed()
+        playlists = fetched.enumerated()
+            .sorted { a, b in
+                let ta = lastPlayed[a.element.id] ?? 0
+                let tb = lastPlayed[b.element.id] ?? 0
+                return ta != tb ? ta > tb : a.offset < b.offset
+            }
+            .map { $0.element }
+    }
+}
+
+struct PlaylistRow: View {
+    let playlist: MAPlaylist
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if let s = playlist.imageURL, let url = URL(string: s) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default: placeholderIcon
+                        }
+                    }
+                } else {
+                    placeholderIcon
+                }
+            }
+            .frame(width: 48, height: 48)
+            .background(Color.gray.opacity(0.15))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            Text(playlist.name).lineLimit(2)
+        }
+    }
+
+    private var placeholderIcon: some View {
+        Image(systemName: "music.note.list")
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
