@@ -57,20 +57,45 @@ struct TrackRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if let s = track.imageURL, let url = URL(string: s) {
-                AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: {
-                    Color.gray.opacity(0.2)
+            // Always render the artwork block so rows line up whether or
+            // not the track has artwork.
+            Group {
+                if let s = track.imageURL, let url = URL(string: s) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default: placeholderIcon
+                        }
+                    }
+                } else {
+                    placeholderIcon
                 }
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
             }
+            .frame(width: 44, height: 44)
+            .background(Color.gray.opacity(0.15))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.name).lineLimit(1)
-                Text(track.artists).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            Text(formatDuration(track.duration)).font(.caption).foregroundStyle(.secondary)
+            if track.duration > 0 {
+                Text(formatDuration(track.duration)).font(.caption).foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private var placeholderIcon: some View {
+        Image(systemName: "music.note")
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var subtitle: String {
+        if track.artists.isEmpty { return track.album }
+        if track.album.isEmpty { return track.artists }
+        return "\(track.artists) • \(track.album)"
     }
 }
 
