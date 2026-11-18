@@ -5,6 +5,7 @@ import SwiftUI
 /// onMove gives from/to offsets, which we translate into pos_shift steps.
 struct QueueView: View {
     @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -45,6 +46,9 @@ struct QueueView: View {
             .navigationTitle("キュー")
             .task { await state.refresh() }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("閉じる") { dismiss() }
+                }
                 EditButton()
                 Button("全消去", role: .destructive) {
                     Task {
