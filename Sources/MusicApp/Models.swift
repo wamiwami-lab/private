@@ -117,6 +117,7 @@ struct MAPlaylist: Identifiable, Sendable {
     let id: String               // library item_id (db id, used by add/remove calls)
     let name: String
     let uri: String
+    let imageURL: String?
     let providerItemID: String?  // e.g. the YouTube Music playlist id
     let providerInstance: String?
 
@@ -125,6 +126,7 @@ struct MAPlaylist: Identifiable, Sendable {
         self.id = id
         self.name = name
         self.uri = v["uri"]?.string ?? ""
+        self.imageURL = MATrack.extractImage(v)
         let mapping = v["provider_mappings"]?.array?.first
         self.providerItemID = mapping?["item_id"]?.string
         self.providerInstance = mapping?["provider_instance"]?.string
