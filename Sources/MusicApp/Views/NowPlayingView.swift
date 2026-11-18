@@ -47,6 +47,15 @@ struct NowPlayingView: View {
             }
             .padding()
             .navigationTitle("MusicApp")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        state.selectedTab = 3
+                    } label: {
+                        Label("キュー", systemImage: "list.number")
+                    }
+                }
+            }
         }
     }
 
