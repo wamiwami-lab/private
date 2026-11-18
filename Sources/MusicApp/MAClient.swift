@@ -138,7 +138,7 @@ actor MAClient {
         try await call("player_queues/play_media", args: [
             "queue_id": .string(queueID),
             "media": .array([.string(mediaURI)]),
-            "option": .string("play"),
+            "option": .string("replace"),
         ])
     }
 
@@ -158,7 +158,7 @@ actor MAClient {
         try await call("player_queues/play_media", args: [
             "queue_id": .string(ownQueueID),
             "media": .array(uris.map { JSONValue.string($0) }),
-            "option": .string("play"),
+            "option": .string("replace"),
         ])
     }
 
