@@ -3,6 +3,10 @@ import SwiftUI
 /// The play queue of this app's own player. Reordering uses
 /// player_queues/move_item (verified live on MA 2.10.12): SwiftUI's
 /// onMove gives from/to offsets, which we translate into pos_shift steps.
+///
+/// The row is a separate view on purpose: with the row inline, the body
+/// expression grew complex enough that the Swift compiler failed with
+/// "failed to produce diagnostic for expression" (CI, Xcode 26.3).
 struct QueueView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -11,30 +15,7 @@ struct QueueView: View {
         NavigationStack {
             List {
                 ForEach(state.queueItems) { item in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(item.name).lineLimit(1)
-                                    .fontWeight(item.queueItemID == state.queue.currentQueueItemID ? .bold : .regular)
-                                if item.queueItemID == state.queue.currentQueueItemID {
-                                    Image(systemName: "speaker.wave.2.fill")
-                                        .font(.caption).foregroundStyle(.blue)
-                                }
-                            }
-                            HStack(spacing: 6) {
-                                if !item.artists.isEmpty {
-                                    Text(item.artists).lineLimit(1)
-                                }
-                                if item.duration > 0 {
-                                    Text(formatDuration(item.duration))
-                                }
-                            }
-                            .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "line.3.horizontal")
-                            .foregroundStyle(.tertiary)
-                    }
+                    QueueRow(item: item, isCurrent: item.queueItemID == state.queue.currentQueueItemID)
                 }
                 .onMove { from, to in
                     Task { await move(from: from, to: to) }
@@ -80,5 +61,37 @@ struct QueueView: View {
             try? await state.ma.deleteQueueItem(queueID: pid, queueItemID: state.queueItems[idx].queueItemID)
         }
         await state.refresh()
+    }
+}
+
+private struct QueueRow: View {
+    let item: MAQueueItem
+    let isCurrent: Bool
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(item.name).lineLimit(1)
+                        .fontWeight(isCurrent ? .bold : .regular)
+                    if isCurrent {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.caption).foregroundStyle(.blue)
+                    }
+                }
+                HStack(spacing: 6) {
+                    if !item.artists.isEmpty {
+                        Text(item.artists).lineLimit(1)
+                    }
+                    if item.duration > 0 {
+                        Text(formatDuration(item.duration))
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(.tertiary)
+        }
     }
 }
