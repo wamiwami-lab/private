@@ -65,6 +65,10 @@ final class SendspinService: ObservableObject {
 
     func connect(host: String) async {
         activateAudioSession()
+        // Never stack a second client on top of a stale one (e.g. after a
+        // background suspension); the clientId is stable, so MA treats the
+        // new connection as the same player.
+        if client != nil { disconnect() }
         do {
             let playerConfig = try PlayerConfiguration(
                 bufferCapacity: 1_048_576,
