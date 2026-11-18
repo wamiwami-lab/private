@@ -38,6 +38,14 @@ targets:
         # tailnet only. This exception is scoped to local networking.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # The LAN exception above does not cover Tailscale's CGNAT range
+          # (100.64.0.0/10), so the home server's tailnet address needs its
+          # own cleartext exception or URLSession refuses the ws:// API
+          # connection (Sendspin, on Network.framework, is unaffected).
+          NSExceptionDomains:
+            "100.100.226.11":
+              NSExceptionAllowsInsecureHTTPLoads: true
+              NSIncludesSubdomains: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yachiyo.musicapp
