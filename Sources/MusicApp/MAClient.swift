@@ -176,12 +176,35 @@ actor MAClient {
         // Same shuffle guard as playMedia: the tapped track must come
         // first, not a shuffled neighbour.
         try? await setShuffle(queueID: ownQueueID, enabled: false)
-        let uris = tracks[trackIndex...].map { $0.uri }
+        // Enqueue the WHOLE playlist, then jump to the tapped track
+        // (player_queues/play_index, verified live on MA 2.10.12). If only
+        // the tail from the tapped track were enqueued, enabling shuffle
+        // afterwards could never reach the earlier tracks.
+        let uris = tracks.map { $0.uri }
         try await call("player_queues/play_media", args: [
             "queue_id": .string(ownQueueID),
             "media": .array(uris.map { JSONValue.string($0) }),
             "option": .string("replace"),
         ])
+        try? await call("player_queues/play_index", args: [
+            "queue_id": .string(ownQueueID),
+            "index": .number(Double(trackIndex)),
+        ])
+        Self.recordPlaylistPlayed(playlist.id)
+    }
+
+    /// Last-played timestamps per playlist (library item_id), used to sort
+    /// the playlist list most-recently-played first.
+    private static let lastPlayedKey = "musicapp.playlistLastPlayed"
+
+    static func recordPlaylistPlayed(_ playlistID: String) {
+        var map = playlistLastPlayed()
+        map[playlistID] = Date().timeIntervalSince1970
+        UserDefaults.standard.set(map, forKey: lastPlayedKey)
+    }
+
+    static func playlistLastPlayed() -> [String: TimeInterval] {
+        UserDefaults.standard.dictionary(forKey: lastPlayedKey) as? [String: TimeInterval] ?? [:]
     }
 
     func cmd(_ action: String, playerID: String) async throws {
