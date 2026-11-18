@@ -43,6 +43,13 @@ enum JSONValue: Codable, Sendable {
 
     static func from(_ any: Any) -> JSONValue {
         switch any {
+        // JSONSerialization hands back NSNumber for both numbers and
+        // booleans, and an NSNumber holding `true` can slip past the
+        // `as Bool` branch below into the Int branch (becoming .number(1)).
+        // Classify NSNumber explicitly via its CF type id first.
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return .bool(n.boolValue) }
+            return .number(n.doubleValue)
         case let s as String: return .string(s)
         case let b as Bool: return .bool(b)
         case let i as Int: return .number(Double(i))
