@@ -1,5 +1,7 @@
 import Foundation
+import MediaPlayer
 import SwiftUI
+import UIKit
 
 @MainActor
 final class AppState: ObservableObject {
@@ -17,6 +19,9 @@ final class AppState: ObservableObject {
     @Published var volume: Double = 30
 
     private var pollTask: Task<Void, Never>?
+    private var remoteCommandsSetUp = false
+    private var artworkURL: String?
+    private var artworkImage: UIImage?
 
     var host: String {
         KeychainStore.load(key: SettingsKeys.maHost) ?? ""
@@ -30,6 +35,7 @@ final class AppState: ObservableObject {
             errorText = "設定タブでサーバーのアドレスとトークンを入力してください。"
             return
         }
+        setupRemoteCommands()
         await sendspin.connect(host: host)
         do {
             try await ma.connect(host: host, token: token)
@@ -90,6 +96,80 @@ final class AppState: ObservableObject {
            let me = players.first(where: { $0.id == pid }) {
             ownPlayer = me
             if let v = me.volume { volume = Double(v) }
+        }
+        updateNowPlayingInfo()
+    }
+
+    // MARK: - Lock screen / headset remote controls
+
+    /// Register MPRemoteCommandCenter handlers once. Together with the
+    /// .playback audio session (SendspinService) and the Now Playing info
+    /// below, this makes iOS treat the app as a music player: controls
+    /// appear on the lock screen and wired-headset buttons work.
+    private func setupRemoteCommands() {
+        guard !remoteCommandsSetUp else { return }
+        remoteCommandsSetUp = true
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.playPause() }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.playPause() }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.playPause() }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.next() }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.previous() }
+            return .success
+        }
+        center.stopCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.stop() }
+            return .success
+        }
+    }
+
+    private func updateNowPlayingInfo() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard !queue.currentItemName.isEmpty else {
+            center.nowPlayingInfo = nil
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: queue.currentItemName,
+            MPMediaItemPropertyArtist: queue.currentItemArtist,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: queue.elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: queue.state == "playing" ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
+        if queue.duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = queue.duration
+        }
+        if let img = artworkImage {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+        }
+        center.nowPlayingInfo = info
+
+        // Fetch artwork in the background when the track changes.
+        if let urlString = queue.currentImageURL, urlString != artworkURL {
+            artworkURL = urlString
+            artworkImage = nil
+            if let url = URL(string: urlString) {
+                Task { [weak self] in
+                    if let (data, _) = try? await URLSession.shared.data(from: url),
+                       let img = UIImage(data: data) {
+                        self?.artworkImage = img
+                        self?.updateNowPlayingInfo()
+                    }
+                }
+            }
         }
     }
 
