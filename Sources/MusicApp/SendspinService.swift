@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import SendspinKit
 
@@ -46,7 +47,24 @@ final class SendspinService: ObservableObject {
         return generated
     }
 
+    /// SendspinKit renders through AudioQueue but never touches the audio
+    /// session, so without this the app inherits the default ambient
+    /// category and the hardware silent switch mutes playback. The
+    /// .playback category ignores the silent switch and keeps background
+    /// audio (the app declares the audio background mode).
+    private func activateAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+        } catch {
+            // Non-fatal: playback may still work, just subject to the
+            // silent switch. Surface nothing; the stream state is separate.
+        }
+    }
+
     func connect(host: String) async {
+        activateAudioSession()
         do {
             let playerConfig = try PlayerConfiguration(
                 bufferCapacity: 1_048_576,
