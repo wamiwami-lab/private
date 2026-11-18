@@ -78,15 +78,17 @@ final class SendspinService: ObservableObject {
                 // reanchor jump mid-way). Give the stream a 1 s head start
                 // and a much deeper buffer.
                 //
-                // Dropout tuning (same day, user-reported as top priority):
-                // prefer Opus. FLAC needs ~1 Mbps sustained; over a mobile
-                // Tailscale path that starves the ring buffer and the audio
-                // breaks up. Opus carries the same programme at a fraction
-                // of the bandwidth, so the 8 MB buffer covers minutes.
+                // Format preference: FLAC first. An Opus-first build
+                // (2026-11-19 batch 2) crashed the app seconds after every
+                // track start on device, while the FLAC-first build ran
+                // fine the whole previous night — so FLAC stays first
+                // until the Opus decode path is understood. (Opus was
+                // tried first to cut bandwidth and dropouts on mobile;
+                // a crash is worse than a dropout.)
                 bufferCapacity: 8_388_608,
                 supportedFormats: [
-                    try AudioFormatSpec(codec: .opus, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .flac, channels: 2, sampleRate: 48_000, bitDepth: 16),
+                    try AudioFormatSpec(codec: .opus, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .pcm, channels: 2, sampleRate: 48_000, bitDepth: 16),
                 ],
                 initialStaticDelayMs: 1000
