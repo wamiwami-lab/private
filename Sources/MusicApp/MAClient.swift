@@ -137,6 +137,22 @@ actor MAClient {
         }
     }
 
+    /// Liveness check with a short fuse. A socket killed by iOS
+    /// suspension does not fail fast — a normal call can hang until the
+    /// 20 s timeout — so race a lightweight call against 4 seconds.
+    func ping() async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { (try? await self.call("players/all")) != nil }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(4))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
+
     // MARK: - Typed helpers (all verified live against MA 2.10.12)
 
     func players() async throws -> [MAPlayer] {
