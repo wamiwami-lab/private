@@ -34,10 +34,12 @@ actor MAClient {
     /// artwork paths (builtin playlists carry "logo.png", which MA
     /// serves from its web root).
     private var serverBaseURL = ""
+    private var serverHost = ""
 
     /// host like "10.39.0.50" (LAN) or "100.100.226.11" (Tailscale).
     func connect(host: String, token: String) async throws {
         disconnect()
+        serverHost = host
         serverBaseURL = "http://\(host):8095"
         guard let url = URL(string: "ws://\(host):8095/ws") else { throw MAError.badResponse }
         let t = URLSession.shared.webSocketTask(with: url)
@@ -334,6 +336,13 @@ actor MAClient {
         return (r.array ?? []).compactMap(MAPlaylist.init).map { p in
             var p = p
             p.imageURL = absolutize(p.imageURL)
+            // The "okini" playlist's cover 404s on YouTube's image
+            // servers (the file is gone upstream; Mobile MA showed the
+            // same hole). The user picked a replacement image, hosted on
+            // the home server's HA www folder; use it for this playlist.
+            if p.providerItemID == "PLR5tpzSWB7Fg" {
+                p.imageURL = "http://\(serverHost):8123/local/okini-cover.jpg"
+            }
             return p
         }
     }
