@@ -193,6 +193,37 @@ actor MAClient {
         Self.recordPlaylistPlayed(playlist.id)
     }
 
+    /// Shuffle-play a whole playlist: enqueue every track, turn shuffle
+    /// ON (playMedia / playPlaylistTrack turn it off for specific-track
+    /// playback; here shuffle is the point), then start at a random index.
+    func playPlaylistShuffled(playlist: MAPlaylist) async throws {
+        guard let pid = playlist.providerItemID, let inst = playlist.providerInstance else {
+            // Fallback: play the playlist itself with shuffle on.
+            try await call("player_queues/play_media", args: [
+                "queue_id": .string(ownQueueID),
+                "media": .array([.string(playlist.uri)]),
+                "option": .string("replace"),
+            ])
+            try? await setShuffle(queueID: ownQueueID, enabled: true)
+            Self.recordPlaylistPlayed(playlist.id)
+            return
+        }
+        let tracks = try await playlistTracks(itemID: pid, providerInstance: inst, limit: 500)
+        guard !tracks.isEmpty else { return }
+        let uris = tracks.map { $0.uri }
+        try await call("player_queues/play_media", args: [
+            "queue_id": .string(ownQueueID),
+            "media": .array(uris.map { JSONValue.string($0) }),
+            "option": .string("replace"),
+        ])
+        try await setShuffle(queueID: ownQueueID, enabled: true)
+        try? await call("player_queues/play_index", args: [
+            "queue_id": .string(ownQueueID),
+            "index": .number(Double(Int.random(in: 0..<tracks.count))),
+        ])
+        Self.recordPlaylistPlayed(playlist.id)
+    }
+
     /// Last-played timestamps per playlist (library item_id), used to sort
     /// the playlist list most-recently-played first.
     private static let lastPlayedKey = "musicapp.playlistLastPlayed"
