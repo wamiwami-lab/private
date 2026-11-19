@@ -87,8 +87,8 @@ final class SendspinService: ObservableObject {
                 // a crash is worse than a dropout.)
                 bufferCapacity: 8_388_608,
                 supportedFormats: [
-                    try AudioFormatSpec(codec: .flac, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .opus, channels: 2, sampleRate: 48_000, bitDepth: 16),
+                    try AudioFormatSpec(codec: .flac, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .pcm, channels: 2, sampleRate: 48_000, bitDepth: 16),
                 ],
                 initialStaticDelayMs: 1000
