@@ -134,14 +134,51 @@ final class AppState: ObservableObject {
     }
 
     /// iOS suspends the app when it is backgrounded and the sockets die.
-    /// On return to the foreground, verify both planes cheaply and rebuild
-    /// the connections if either is gone.
+    /// On return to the foreground, verify both planes and rebuild what
+    /// is gone — silently, with retries. This must never raise the modal
+    /// error alert: a transient drop after an app switch is normal, and
+    /// the user should not have to tap OK to get reconnected (the alert
+    /// on every return was the complaint, 2026-11-19). A Sendspin stream
+    /// that is still connected is left alone, because rebuilding it
+    /// restarts playback.
     func reconnectIfNeeded() async {
-        if await ma.isAuthed, sendspin.isConnected,
-           (try? await ma.players()) != nil {
+        if await ma.isAuthed, sendspin.isConnected, await ma.ping() {
             return
         }
-        await connect()
+        let host = self.host
+        guard !host.isEmpty, let token = KeychainStore.load(key: SettingsKeys.maToken), !token.isEmpty else {
+            return
+        }
+        setupRemoteCommands()
+        let sendspinWasConnected = sendspin.isConnected
+        for attempt in 0..<3 {
+            if attempt > 0 {
+                try? await Task.sleep(for: .seconds(2))
+            }
+            // Rebuild Sendspin only when it is down (or on a retry, when
+            // a stale "connected" flag can no longer be trusted).
+            if !sendspinWasConnected || attempt > 0 {
+                await sendspin.connect(host: host)
+            }
+            do {
+                try await ma.connect(host: host, token: token)
+            } catch {
+                continue
+            }
+            await discoverOwnPlayer()
+            isReady = true
+            startPolling()
+            // A Sendspin socket that died in the background may only
+            // report its disconnect after the app resumes; give it a
+            // moment, then rebuild it too if it flipped to down.
+            if sendspinWasConnected {
+                try? await Task.sleep(for: .seconds(1.5))
+                if !sendspin.isConnected {
+                    await sendspin.connect(host: host)
+                }
+            }
+            return
+        }
     }
 
     private func startPolling() {
