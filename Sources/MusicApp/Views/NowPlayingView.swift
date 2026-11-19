@@ -6,8 +6,9 @@ struct NowPlayingView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                artwork
+            ScrollView {
+                VStack(spacing: 20) {
+                    artwork
                 VStack(spacing: 4) {
                     Text(state.queue.currentItemName.isEmpty ? "再生していません" : state.queue.currentItemName)
                         .font(.title3.bold())
@@ -60,10 +61,11 @@ struct NowPlayingView: View {
                 Text(state.sendspin.statusText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
+                }
+                .padding()
             }
-            .padding()
             .navigationTitle("MusicApp")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showQueue) {
                 QueueView()
             }
