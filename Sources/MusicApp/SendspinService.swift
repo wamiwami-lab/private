@@ -101,21 +101,24 @@ final class SendspinService: ObservableObject {
                 // delay and a 1 MB buffer, playback began before the clock
                 // sync settled, and the sync correction audibly bent the
                 // pitch for the first seconds of every track (with a
-                // reanchor jump mid-way). Give the stream a 1 s head start
-                // and a much deeper buffer.
+                // reanchor jump mid-way). A static delay and a much deeper
+                // buffer fixed most of that.
                 //
-                // Format preference: Opus first (lighter stream, fewer
-                // dropouts). It was briefly reverted to FLAC-first when
-                // the batch-2 crash was suspected to be Opus decode, but
-                // the crash turned out to be the Now Playing artwork
-                // closure — Opus was restored first on 2026-11-19.
+                // Format preference history: FLAC first originally; Opus
+                // first was tried against dropouts (2026-11-19), but the
+                // user heard a faint noise on Opus — MA re-encodes the
+                // already lossy YouTube Music source a second time, which
+                // FLAC avoids entirely. Back to FLAC first (2026-11-20),
+                // with the static delay raised 1000 → 2000 ms instead, so
+                // the deeper playout cushion absorbs network jitter (the
+                // dropouts' likely cause, especially over Tailscale).
                 bufferCapacity: 8_388_608,
                 supportedFormats: [
-                    try AudioFormatSpec(codec: .opus, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .flac, channels: 2, sampleRate: 48_000, bitDepth: 16),
+                    try AudioFormatSpec(codec: .opus, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .pcm, channels: 2, sampleRate: 48_000, bitDepth: 16),
                 ],
-                initialStaticDelayMs: 1000
+                initialStaticDelayMs: 2000
             )
             let client = try SendspinClient(
                 clientId: Self.clientId,
