@@ -168,7 +168,18 @@ actor MAClient {
         let r = try await call("player_queues/items", args: [
             "queue_id": .string(queueID), "limit": .number(Double(limit)), "offset": .number(0),
         ])
-        return (r.array ?? []).compactMap(MAQueueItem.init)
+        return (r.array ?? []).compactMap(MAQueueItem.init).map { item in
+            var item = item
+            item.imageURL = absolutize(item.imageURL)
+            return item
+        }
+    }
+
+    /// Jump playback to a queue position (verified live on MA 2.10.12).
+    func playQueueIndex(queueID: String, index: Int) async throws {
+        try await call("player_queues/play_index", args: [
+            "queue_id": .string(queueID), "index": .number(Double(index)),
+        ])
     }
 
     /// Play a single media item (URI string or full media dict) right now.
