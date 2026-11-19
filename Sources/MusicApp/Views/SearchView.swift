@@ -1,12 +1,36 @@
 import SwiftUI
 
-/// Button style that flashes the row gray while pressed, so tapping a
-/// track visibly registers (the plain style gave no feedback at all).
+/// Button style that paints the label gray while pressed.
 struct PressHighlightButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? Color.gray.opacity(0.30) : Color.clear)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .background(configuration.isPressed ? Color.gray.opacity(0.35) : Color.clear)
+    }
+}
+
+/// A tappable row with guaranteed visible tap feedback. The previous
+/// implementation relied on ButtonStyle.isPressed alone inside a List,
+/// which on the user's iOS produced no visible highlight at all — so
+/// these rows now live in a plain stack (no List) and additionally
+/// flash gray for a beat after every tap.
+struct FlashRow<Content: View>: View {
+    let action: () -> Void
+    @ViewBuilder let content: Content
+    @State private var flashing = false
+
+    var body: some View {
+        Button {
+            flashing = true
+            action()
+            Task {
+                try? await Task.sleep(for: .milliseconds(450))
+                flashing = false
+            }
+        } label: {
+            content
+        }
+        .buttonStyle(PressHighlightButtonStyle())
+        .background(flashing ? Color.gray.opacity(0.35) : Color.clear)
     }
 }
 
@@ -18,25 +42,29 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if results.isEmpty {
-                    historySections
-                } else {
-                    ForEach(results) { track in
-                        Button {
-                            Task { await state.playFromSearch(track) }
-                        } label: {
-                            TrackRow(track: track)
-                        }
-                        .buttonStyle(PressHighlightButtonStyle())
-                        .contextMenu {
-                            // Add-to-playlist exists in the MA API, but the YouTube
-                            // Music provider rejects playlist edits server-side
-                            // (verified on MA 2.10.12), so this is offered only for
-                            // playlists whose provider supports editing.
-                            Button("プレイリストに追加（対応プロバイダのみ）") {
-                                Task { await addToFirstEditablePlaylist(track) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if results.isEmpty {
+                        historyContent
+                    } else {
+                        ForEach(results) { track in
+                            FlashRow {
+                                Task { await state.playFromSearch(track) }
+                            } content: {
+                                TrackRow(track: track)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
                             }
+                            .contextMenu {
+                                // Add-to-playlist exists in the MA API, but the YouTube
+                                // Music provider rejects playlist edits server-side
+                                // (verified on MA 2.10.12), so this is offered only for
+                                // playlists whose provider supports editing.
+                                Button("プレイリストに追加（対応プロバイダのみ）") {
+                                    Task { await addToFirstEditablePlaylist(track) }
+                                }
+                            }
+                            Divider().padding(.leading, 72)
                         }
                     }
                 }
@@ -51,58 +79,64 @@ struct SearchView: View {
     /// Shown before a search runs (YouTube Music style): a horizontal
     /// row of tracks played from search, then past search keywords.
     @ViewBuilder
-    private var historySections: some View {
+    private var historyContent: some View {
         if !state.recentTracks.isEmpty {
-            Section("最近の検索") {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(state.recentTracks) { rec in
-                            Button {
-                                Task { await state.playRecentTrack(rec) }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    RecentTrackArtwork(imageURL: rec.imageURL)
-                                    Text(rec.name)
-                                        .font(.caption)
-                                        .lineLimit(1)
-                                        .frame(width: 92, alignment: .leading)
-                                }
+            Text("最近の検索")
+                .font(.headline)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(state.recentTracks) { rec in
+                        Button {
+                            Task { await state.playRecentTrack(rec) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                RecentTrackArtwork(imageURL: rec.imageURL)
+                                Text(rec.name)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .frame(width: 92, alignment: .leading)
                             }
-                            .buttonStyle(PressHighlightButtonStyle())
+                            .padding(4)
                         }
+                        .buttonStyle(PressHighlightButtonStyle())
                     }
-                    .padding(.vertical, 4)
                 }
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 0))
+                .padding(.horizontal, 12)
             }
         }
         if !state.searchHistory.isEmpty {
-            Section {
-                ForEach(state.searchHistory, id: \.self) { q in
-                    Button {
-                        query = q
-                        Task { await runSearch() }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "clock.arrow.circlepath")
-                                .foregroundStyle(.secondary)
-                            Text(q).lineLimit(1)
-                            Spacer()
-                            Image(systemName: "arrow.up.left")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+            HStack {
+                Text("検索履歴")
+                    .font(.headline)
+                Spacer()
+                Button("消去") { state.clearSearchHistory() }
+                    .font(.caption)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
+            ForEach(state.searchHistory, id: \.self) { q in
+                FlashRow {
+                    query = q
+                    Task { await runSearch() }
+                } content: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(.secondary)
+                        Text(q).lineLimit(1)
+                        Spacer()
+                        Image(systemName: "arrow.up.left")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(PressHighlightButtonStyle())
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 }
-            } header: {
-                HStack {
-                    Text("検索履歴")
-                    Spacer()
-                    Button("消去") { state.clearSearchHistory() }
-                        .font(.caption)
-                        .textCase(nil)
-                }
+                Divider().padding(.leading, 52)
             }
         }
     }
