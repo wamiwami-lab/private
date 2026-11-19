@@ -139,6 +139,7 @@ struct MAQueueItem: Identifiable, Sendable {
     let artists: String
     let duration: Int
     let uri: String?
+    var imageURL: String?
 
     var id: String { queueItemID }
 
@@ -153,11 +154,13 @@ struct MAQueueItem: Identifiable, Sendable {
         }
         self.duration = v["duration"]?.int ?? 0
         self.uri = v["media_item"]?["uri"]?.string
+        self.imageURL = v["media_item"].flatMap { MATrack.extractImage($0) }
     }
 }
 
 struct MAQueueInfo: Sendable {
     var items: Int = 0
+    var currentIndex: Int = 0
     var shuffleEnabled: Bool = false
     var repeatMode: String = "off"   // off / one / all
     var state: String = "idle"
@@ -170,6 +173,7 @@ struct MAQueueInfo: Sendable {
 
     init(_ v: JSONValue) {
         items = v["items"]?.int ?? 0
+        currentIndex = v["current_index"]?.int ?? 0
         shuffleEnabled = v["shuffle_enabled"]?.bool ?? false
         repeatMode = v["repeat_mode"]?.string ?? "off"
         state = v["state"]?.string ?? "idle"
