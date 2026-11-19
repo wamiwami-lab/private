@@ -96,12 +96,13 @@ struct PlaylistTracksView: View {
     @State private var loading = true
 
     var body: some View {
-        List {
-            if loading {
-                ProgressView("読み込み中…")
-            }
-            if !tracks.isEmpty {
-                Section {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                if loading {
+                    ProgressView("読み込み中…")
+                        .padding()
+                }
+                if !tracks.isEmpty {
                     Button {
                         Task { await state.playPlaylistShuffled(playlist) }
                     } label: {
@@ -111,23 +112,27 @@ struct PlaylistTracksView: View {
                             Text("シャッフル再生").bold()
                             Spacer()
                         }
+                        .padding(.vertical, 4)
                     }
                     .buttonStyle(.borderedProminent)
-                    .listRowBackground(Color.clear)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 }
-            }
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                Button {
-                    // Play this specific track; the rest of the playlist
-                    // follows in the queue (implemented in MAClient).
-                    Task {
-                        try? await state.ma.playPlaylistTrack(playlist: playlist, trackIndex: index)
-                        await state.refresh()
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                    FlashRow {
+                        // Play this specific track; the rest of the playlist
+                        // follows in the queue (implemented in MAClient).
+                        Task {
+                            try? await state.ma.playPlaylistTrack(playlist: playlist, trackIndex: index)
+                            await state.refresh()
+                        }
+                    } content: {
+                        TrackRow(track: track)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
                     }
-                } label: {
-                    TrackRow(track: track)
+                    Divider().padding(.leading, 72)
                 }
-                .buttonStyle(PressHighlightButtonStyle())
             }
         }
         .navigationTitle(playlist.name)
