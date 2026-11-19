@@ -4,14 +4,26 @@ struct PlaylistsView: View {
     @EnvironmentObject var state: AppState
     @State private var playlists: [MAPlaylist] = []
 
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+    ]
+
     var body: some View {
         NavigationStack {
-            List(playlists) { playlist in
-                NavigationLink {
-                    PlaylistTracksView(playlist: playlist)
-                } label: {
-                    PlaylistRow(playlist: playlist)
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(playlists) { playlist in
+                        NavigationLink {
+                            PlaylistTracksView(playlist: playlist)
+                        } label: {
+                            PlaylistTile(playlist: playlist)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(12)
             }
             .navigationTitle("プレイリスト")
             .task { await load() }
@@ -34,12 +46,16 @@ struct PlaylistsView: View {
     }
 }
 
-struct PlaylistRow: View {
+/// One square tile in the playlist grid: artwork filling the square,
+/// the playlist name overlaid at the bottom over a dark gradient
+/// (YouTube Music style).
+struct PlaylistTile: View {
     let playlist: MAPlaylist
 
     var body: some View {
-        HStack(spacing: 12) {
-            Group {
+        Color.gray.opacity(0.15)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
                 if let s = playlist.imageURL, let url = URL(string: s) {
                     AsyncImage(url: url) { phase in
                         switch phase {
@@ -51,15 +67,23 @@ struct PlaylistRow: View {
                     placeholderIcon
                 }
             }
-            .frame(width: 48, height: 48)
-            .background(Color.gray.opacity(0.15))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            Text(playlist.name).lineLimit(2)
-        }
+            .overlay(alignment: .bottomLeading) {
+                ZStack(alignment: .bottomLeading) {
+                    LinearGradient(colors: [.clear, .black.opacity(0.65)],
+                                   startPoint: .center, endPoint: .bottom)
+                    Text(playlist.name)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .padding(8)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     private var placeholderIcon: some View {
         Image(systemName: "music.note.list")
+            .font(.largeTitle)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -76,6 +100,22 @@ struct PlaylistTracksView: View {
             if loading {
                 ProgressView("読み込み中…")
             }
+            if !tracks.isEmpty {
+                Section {
+                    Button {
+                        Task { await state.playPlaylistShuffled(playlist) }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Image(systemName: "shuffle")
+                            Text("シャッフル再生").bold()
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .listRowBackground(Color.clear)
+                }
+            }
             ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                 Button {
                     // Play this specific track; the rest of the playlist
@@ -87,7 +127,7 @@ struct PlaylistTracksView: View {
                 } label: {
                     TrackRow(track: track)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressHighlightButtonStyle())
             }
         }
         .navigationTitle(playlist.name)
