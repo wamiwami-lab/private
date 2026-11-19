@@ -23,6 +23,79 @@ final class AppState: ObservableObject {
     private var artworkURL: String?
     private var artworkImage: UIImage?
 
+    // MARK: - Search history (queries + tracks played from search)
+
+    @Published var searchHistory: [String] = []
+    @Published var recentTracks: [RecentTrack] = []
+
+    private static let searchHistoryKey = "musicapp.searchHistory"
+    private static let recentTracksKey = "musicapp.recentTracks"
+
+    init() {
+        if let arr = UserDefaults.standard.array(forKey: Self.searchHistoryKey) as? [String] {
+            searchHistory = arr
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.recentTracksKey),
+           let decoded = try? JSONDecoder().decode([RecentTrack].self, from: data) {
+            recentTracks = decoded
+        }
+    }
+
+    func recordSearchQuery(_ raw: String) {
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        searchHistory.removeAll { $0 == q }
+        searchHistory.insert(q, at: 0)
+        searchHistory = Array(searchHistory.prefix(10))
+        UserDefaults.standard.set(searchHistory, forKey: Self.searchHistoryKey)
+    }
+
+    func clearSearchHistory() {
+        searchHistory = []
+        UserDefaults.standard.removeObject(forKey: Self.searchHistoryKey)
+    }
+
+    private func persistRecentTracks() {
+        if let data = try? JSONEncoder().encode(recentTracks) {
+            UserDefaults.standard.set(data, forKey: Self.recentTracksKey)
+        }
+    }
+
+    func recordRecentTrack(_ track: MATrack) {
+        let rec = RecentTrack(uri: track.uri, name: track.name,
+                              artists: track.artists, imageURL: track.imageURL)
+        recentTracks.removeAll { $0.uri == rec.uri }
+        recentTracks.insert(rec, at: 0)
+        recentTracks = Array(recentTracks.prefix(12))
+        persistRecentTracks()
+    }
+
+    /// Play a track chosen from search results: remember it in the
+    /// recents row, then play it.
+    func playFromSearch(_ track: MATrack) async {
+        guard let pid = ownPlayer?.id else { return }
+        recordRecentTrack(track)
+        try? await ma.playMedia(queueID: pid, mediaURI: track.uri)
+        await refresh()
+    }
+
+    /// Play a track from the recents row (moves it back to the front).
+    func playRecentTrack(_ rec: RecentTrack) async {
+        guard let pid = ownPlayer?.id else { return }
+        recentTracks.removeAll { $0.uri == rec.uri }
+        recentTracks.insert(rec, at: 0)
+        persistRecentTracks()
+        try? await ma.playMedia(queueID: pid, mediaURI: rec.uri)
+        await refresh()
+    }
+
+    /// Start a whole playlist in shuffle mode (the playlist screen's
+    /// shuffle button).
+    func playPlaylistShuffled(_ playlist: MAPlaylist) async {
+        try? await ma.playPlaylistShuffled(playlist: playlist)
+        await refresh()
+    }
+
     var host: String {
         KeychainStore.load(key: SettingsKeys.maHost) ?? ""
     }
@@ -246,4 +319,15 @@ final class AppState: ObservableObject {
 
 extension MAClient {
     func setOwnQueueID(_ id: String) { ownQueueID = id }
+}
+
+/// A track the user played from search, persisted for the search
+/// screen's "recent" row (MATrack itself is not Codable).
+struct RecentTrack: Codable, Identifiable, Sendable {
+    let uri: String
+    let name: String
+    let artists: String
+    let imageURL: String?
+
+    var id: String { uri }
 }
