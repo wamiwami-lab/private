@@ -84,7 +84,7 @@ struct MATrack: Identifiable, Sendable {
     let artists: String
     let album: String
     let duration: Int
-    let imageURL: String?
+    var imageURL: String?
 
     var id: String { uri }
 
@@ -117,7 +117,7 @@ struct MAPlaylist: Identifiable, Sendable {
     let id: String               // library item_id (db id, used by add/remove calls)
     let name: String
     let uri: String
-    let imageURL: String?
+    var imageURL: String?
     let providerItemID: String?  // e.g. the YouTube Music playlist id
     let providerInstance: String?
 
