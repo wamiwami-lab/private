@@ -30,9 +30,15 @@ actor MAClient {
     private var pending: [String: CheckedContinuation<JSONValue, Error>] = [:]
     private(set) var isAuthed = false
 
+    /// Base URL of the connected server, used to resolve relative
+    /// artwork paths (builtin playlists carry "logo.png", which MA
+    /// serves from its web root).
+    private var serverBaseURL = ""
+
     /// host like "10.39.0.50" (LAN) or "100.100.226.11" (Tailscale).
     func connect(host: String, token: String) async throws {
         disconnect()
+        serverBaseURL = "http://\(host):8095"
         guard let url = URL(string: "ws://\(host):8095/ws") else { throw MAError.badResponse }
         let t = URLSession.shared.webSocketTask(with: url)
         task = t
@@ -295,6 +301,14 @@ actor MAClient {
         try await call("player_queues/clear", args: ["queue_id": .string(queueID)])
     }
 
+    /// MA hands out some artwork as a path relative to its own web
+    /// server (e.g. "logo.png" for builtin playlists). Resolve those
+    /// against the connected server so AsyncImage can load them.
+    private func absolutize(_ url: String?) -> String? {
+        guard let url, !url.hasPrefix("http") else { return url }
+        return serverBaseURL + "/" + url
+    }
+
     func searchTracks(query: String, limit: Int = 25) async throws -> [MATrack] {
         // Do NOT pass media_types: with a track-only filter, MA's YouTube
         // Music search uses the "songs" catalogue and returns different
@@ -306,14 +320,22 @@ actor MAClient {
             "search_query": .string(query),
             "limit": .number(Double(limit)),
         ])
-        return (r["tracks"]?.array ?? []).compactMap(MATrack.init)
+        return (r["tracks"]?.array ?? []).compactMap(MATrack.init).map { t in
+            var t = t
+            t.imageURL = absolutize(t.imageURL)
+            return t
+        }
     }
 
     func playlists(limit: Int = 100) async throws -> [MAPlaylist] {
         let r = try await call("music/playlists/library_items", args: [
             "limit": .number(Double(limit)), "offset": .number(0),
         ])
-        return (r.array ?? []).compactMap(MAPlaylist.init)
+        return (r.array ?? []).compactMap(MAPlaylist.init).map { p in
+            var p = p
+            p.imageURL = absolutize(p.imageURL)
+            return p
+        }
     }
 
     /// Always address tracks through the provider instance id (e.g.
@@ -325,7 +347,11 @@ actor MAClient {
             "limit": .number(Double(limit)),
             "offset": .number(0),
         ])
-        return (r.array ?? []).compactMap(MATrack.init)
+        return (r.array ?? []).compactMap(MATrack.init).map { t in
+            var t = t
+            t.imageURL = absolutize(t.imageURL)
+            return t
+        }
     }
 
     /// Add tracks to a playlist. NOTE (verified live, MA 2.10.12): this works
