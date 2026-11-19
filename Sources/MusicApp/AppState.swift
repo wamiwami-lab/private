@@ -136,6 +136,16 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Build the Now Playing artwork in a nonisolated context. The system
+    /// invokes the artwork request handler on its own queue; a handler
+    /// closure formed inside this @MainActor class carries MainActor
+    /// isolation, and the executor check traps (EXC_BREAKPOINT) when the
+    /// system calls it off the main thread — that was the crash seconds
+    /// after every track start (crash log 2026-11-19 08:06).
+    nonisolated private static func makeArtwork(_ img: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+    }
+
     private func updateNowPlayingInfo() {
         let center = MPNowPlayingInfoCenter.default()
         guard !queue.currentItemName.isEmpty else {
@@ -153,7 +163,7 @@ final class AppState: ObservableObject {
             info[MPMediaItemPropertyPlaybackDuration] = queue.duration
         }
         if let img = artworkImage {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+            info[MPMediaItemPropertyArtwork] = Self.makeArtwork(img)
         }
         center.nowPlayingInfo = info
 
