@@ -326,7 +326,29 @@ final class AppState: ObservableObject {
 
     func toggleShuffle() async {
         guard let pid = ownPlayer?.id else { return }
-        try? await ma.setShuffle(queueID: pid, enabled: !queue.shuffleEnabled)
+        if queue.shuffleEnabled {
+            // Turning shuffle OFF: plain toggle, queue order untouched.
+            try? await ma.setShuffle(queueID: pid, enabled: false)
+        } else {
+            // Turning shuffle ON (user request): pull the already-played
+            // tracks back into the upcoming pool and re-shuffle, so the
+            // whole queue is in play again. MA only shuffles items after
+            // the current position, so the played prefix is first moved,
+            // item by item, to the end of the queue — the playing track
+            // itself is never moved and keeps playing uninterrupted.
+            if let info = try? await ma.queueInfo(queueID: pid),
+               let items = try? await ma.queueItems(queueID: pid, limit: 500),
+               info.currentIndex > 0, info.currentIndex < items.count {
+                let playedIDs = items.prefix(info.currentIndex).map { $0.queueItemID }
+                let shift = items.count - 1
+                for qid in playedIDs {
+                    // Each moved item lands at the end; the next played
+                    // item is again at the head of the queue.
+                    try? await ma.moveQueueItem(queueID: pid, queueItemID: qid, posShift: shift)
+                }
+            }
+            try? await ma.setShuffle(queueID: pid, enabled: true)
+        }
         await refresh()
     }
 
