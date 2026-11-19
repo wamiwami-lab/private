@@ -61,6 +61,32 @@ final class SendspinService: ObservableObject {
             // Non-fatal: playback may still work, just subject to the
             // silent switch. Surface nothing; the stream state is separate.
         }
+        observeInterruptions()
+    }
+
+    private var interruptionObserver: NSObjectProtocol?
+
+    /// When another app (a video, a call) interrupts the audio session
+    /// and the interruption ends, iOS leaves our session inactive and
+    /// playback stays silent even though the stream is alive. Reactivate
+    /// the session when the system says we may resume.
+    private func observeInterruptions() {
+        guard interruptionObserver == nil else { return }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw),
+                  type == .ended else { return }
+            let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            guard AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) else { return }
+            Task { @MainActor in
+                try? AVAudioSession.sharedInstance().setActive(true)
+                _ = self
+            }
+        }
     }
 
     func connect(host: String) async {
@@ -78,13 +104,11 @@ final class SendspinService: ObservableObject {
                 // reanchor jump mid-way). Give the stream a 1 s head start
                 // and a much deeper buffer.
                 //
-                // Format preference: FLAC first. An Opus-first build
-                // (2026-11-19 batch 2) crashed the app seconds after every
-                // track start on device, while the FLAC-first build ran
-                // fine the whole previous night — so FLAC stays first
-                // until the Opus decode path is understood. (Opus was
-                // tried first to cut bandwidth and dropouts on mobile;
-                // a crash is worse than a dropout.)
+                // Format preference: Opus first (lighter stream, fewer
+                // dropouts). It was briefly reverted to FLAC-first when
+                // the batch-2 crash was suspected to be Opus decode, but
+                // the crash turned out to be the Now Playing artwork
+                // closure — Opus was restored first on 2026-11-19.
                 bufferCapacity: 8_388_608,
                 supportedFormats: [
                     try AudioFormatSpec(codec: .opus, channels: 2, sampleRate: 48_000, bitDepth: 16),
