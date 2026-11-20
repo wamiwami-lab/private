@@ -411,10 +411,19 @@ final class AppState: ObservableObject {
         // Delete the old copies (everything queued before, except the
         // playing item itself).
         let oldIDs = Set(items.map { $0.queueItemID })
-        if let now = try? await ma.queueItems(queueID: pid, limit: 500) {
-            for item in now where oldIDs.contains(item.queueItemID) && item.queueItemID != current.queueItemID {
+        guard let now = try? await ma.queueItems(queueID: pid, limit: 500) else { return false }
+        for item in now where oldIDs.contains(item.queueItemID) && item.queueItemID != current.queueItemID {
+            try? await ma.deleteQueueItem(queueID: pid, queueItemID: item.queueItemID)
+        }
+        // Verify the old copies are really gone. If deletion failed,
+        // remove the copies appended above instead, so the queue is
+        // restored rather than bloated, and let the fallback run.
+        if let after = try? await ma.queueItems(queueID: pid, limit: 500),
+           after.contains(where: { oldIDs.contains($0.queueItemID) && $0.queueItemID != current.queueItemID }) {
+            for item in after where !oldIDs.contains(item.queueItemID) && item.queueItemID != current.queueItemID {
                 try? await ma.deleteQueueItem(queueID: pid, queueItemID: item.queueItemID)
             }
+            return false
         }
         try? await ma.setShuffle(queueID: pid, enabled: true)
         return true
