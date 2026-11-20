@@ -335,8 +335,11 @@ actor MAClient {
     }
 
     func deleteQueueItem(queueID: String, queueItemID: String) async throws {
+        // The argument is "item_id_or_index", NOT "queue_item_id"
+        // (verified live on MA 2.10.12: with "queue_item_id" the
+        // server rejects the call and nothing is deleted).
         try await call("player_queues/delete_item", args: [
-            "queue_id": .string(queueID), "queue_item_id": .string(queueItemID),
+            "queue_id": .string(queueID), "item_id_or_index": .string(queueItemID),
         ])
     }
 
