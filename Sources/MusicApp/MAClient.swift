@@ -36,6 +36,15 @@ actor MAClient {
     private var serverBaseURL = ""
     private var serverHost = ""
 
+    /// Artwork learned on other screens (track uri -> absolute image
+    /// URL), persisted across launches. player_queues/items only
+    /// carries artwork for the handful of items around the playing
+    /// track (verified live on MA 2.10.12: in an 81-track queue only
+    /// the items within a few positions of the current index had
+    /// metadata.images), so queue rows need this fallback.
+    private var artworkCache: [String: String]?
+    private static let artworkCacheKey = "musicapp.artworkCache"
+
     /// host like "10.39.0.50" (LAN) or "100.100.226.11" (Tailscale).
     func connect(host: String, token: String) async throws {
         disconnect()
@@ -171,6 +180,11 @@ actor MAClient {
         return (r.array ?? []).compactMap(MAQueueItem.init).map { item in
             var item = item
             item.imageURL = absolutize(item.imageURL)
+            if let url = item.imageURL, let uri = item.uri {
+                noteArtwork(uri: uri, imageURL: url)
+            } else if item.imageURL == nil {
+                item.imageURL = fallbackArtwork(uri: item.uri)
+            }
             return item
         }
     }
@@ -330,6 +344,56 @@ actor MAClient {
         try await call("player_queues/clear", args: ["queue_id": .string(queueID)])
     }
 
+    /// Append tracks at the end of the queue without removing or
+    /// reordering anything already queued (play_media option "add").
+    func enqueueTracks(queueID: String, uris: [String]) async throws {
+        guard !uris.isEmpty else { return }
+        try await call("player_queues/play_media", args: [
+            "queue_id": .string(queueID),
+            "media": .array(uris.map { JSONValue.string($0) }),
+            "option": .string("add"),
+        ])
+    }
+
+    // MARK: - Artwork cache
+
+    private func loadArtworkCache() -> [String: String] {
+        if let artworkCache { return artworkCache }
+        let stored = UserDefaults.standard.dictionary(forKey: Self.artworkCacheKey) as? [String: String] ?? [:]
+        artworkCache = stored
+        return stored
+    }
+
+    private func noteArtwork(uri: String, imageURL: String) {
+        var cache = loadArtworkCache()
+        guard cache[uri] != imageURL else { return }
+        if cache.count > 2000 { cache.removeAll() }
+        cache[uri] = imageURL
+        artworkCache = cache
+        UserDefaults.standard.set(cache, forKey: Self.artworkCacheKey)
+    }
+
+    /// Artwork for a track whose own payload carried none: the cache
+    /// of artwork seen on other screens first, then, for YouTube
+    /// Music tracks, the video thumbnail (the track's item id IS the
+    /// YouTube video id).
+    private func fallbackArtwork(uri: String?) -> String? {
+        guard let uri else { return nil }
+        if let cached = loadArtworkCache()[uri] { return cached }
+        return Self.youtubeThumbnailURL(forURI: uri)
+    }
+
+    static func youtubeThumbnailURL(forURI uri: String) -> String? {
+        // ytmusic--<instance>://track/<video_id>
+        guard let sep = uri.range(of: "://"),
+              String(uri[..<sep.lowerBound]).contains("ytmusic") else { return nil }
+        let path = uri[sep.upperBound...]
+        guard path.hasPrefix("track/") else { return nil }
+        let videoID = path.dropFirst("track/".count)
+        guard !videoID.isEmpty, !videoID.contains("/") else { return nil }
+        return "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+    }
+
     /// MA hands out some artwork as a path relative to its own web
     /// server (e.g. "logo.png" for builtin playlists). Resolve those
     /// against the connected server so AsyncImage can load them.
@@ -352,6 +416,11 @@ actor MAClient {
         return (r["tracks"]?.array ?? []).compactMap(MATrack.init).map { t in
             var t = t
             t.imageURL = absolutize(t.imageURL)
+            if let url = t.imageURL {
+                noteArtwork(uri: t.uri, imageURL: url)
+            } else {
+                t.imageURL = fallbackArtwork(uri: t.uri)
+            }
             return t
         }
     }
@@ -386,6 +455,11 @@ actor MAClient {
         return (r.array ?? []).compactMap(MATrack.init).map { t in
             var t = t
             t.imageURL = absolutize(t.imageURL)
+            if let url = t.imageURL {
+                noteArtwork(uri: t.uri, imageURL: url)
+            } else {
+                t.imageURL = fallbackArtwork(uri: t.uri)
+            }
             return t
         }
     }
