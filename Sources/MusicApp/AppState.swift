@@ -31,6 +31,36 @@ final class AppState: ObservableObject {
     private static let searchHistoryKey = "musicapp.searchHistory"
     private static let recentTracksKey = "musicapp.recentTracks"
 
+    // MARK: - Active playlist (what the current queue was built from)
+
+    /// The playlist the current queue was started from, persisted so
+    /// the Now Playing shuffle toggle can rebuild the queue from the
+    /// WHOLE playlist even after an app relaunch.
+    struct ActivePlaylist: Codable {
+        let providerItemID: String
+        let providerInstance: String
+        let name: String
+    }
+
+    private static let activePlaylistKey = "musicapp.activePlaylist"
+
+    func rememberActivePlaylist(_ playlist: MAPlaylist) {
+        guard let pid = playlist.providerItemID, let inst = playlist.providerInstance else { return }
+        let active = ActivePlaylist(providerItemID: pid, providerInstance: inst, name: playlist.name)
+        if let data = try? JSONEncoder().encode(active) {
+            UserDefaults.standard.set(data, forKey: Self.activePlaylistKey)
+        }
+    }
+
+    func clearActivePlaylist() {
+        UserDefaults.standard.removeObject(forKey: Self.activePlaylistKey)
+    }
+
+    func storedActivePlaylist() -> ActivePlaylist? {
+        guard let data = UserDefaults.standard.data(forKey: Self.activePlaylistKey) else { return nil }
+        return try? JSONDecoder().decode(ActivePlaylist.self, from: data)
+    }
+
     init() {
         if let arr = UserDefaults.standard.array(forKey: Self.searchHistoryKey) as? [String] {
             searchHistory = arr
@@ -75,6 +105,7 @@ final class AppState: ObservableObject {
     func playFromSearch(_ track: MATrack) async {
         guard let pid = ownPlayer?.id else { return }
         recordRecentTrack(track)
+        clearActivePlaylist()
         try? await ma.playMedia(queueID: pid, mediaURI: track.uri)
         await refresh()
     }
@@ -85,6 +116,7 @@ final class AppState: ObservableObject {
         recentTracks.removeAll { $0.uri == rec.uri }
         recentTracks.insert(rec, at: 0)
         persistRecentTracks()
+        clearActivePlaylist()
         try? await ma.playMedia(queueID: pid, mediaURI: rec.uri)
         await refresh()
     }
@@ -92,7 +124,17 @@ final class AppState: ObservableObject {
     /// Start a whole playlist in shuffle mode (the playlist screen's
     /// shuffle button).
     func playPlaylistShuffled(_ playlist: MAPlaylist) async {
+        rememberActivePlaylist(playlist)
         try? await ma.playPlaylistShuffled(playlist: playlist)
+        await refresh()
+    }
+
+    /// Play one track out of a playlist (the playlist screen's rows):
+    /// remember the playlist so the shuffle toggle can later rebuild
+    /// the queue from all of it.
+    func playPlaylist(_ playlist: MAPlaylist, trackIndex: Int) async {
+        rememberActivePlaylist(playlist)
+        try? await ma.playPlaylistTrack(playlist: playlist, trackIndex: trackIndex)
         await refresh()
     }
 
@@ -330,26 +372,72 @@ final class AppState: ObservableObject {
             // Turning shuffle OFF: plain toggle, queue order untouched.
             try? await ma.setShuffle(queueID: pid, enabled: false)
         } else {
-            // Turning shuffle ON (user request): pull the already-played
-            // tracks back into the upcoming pool and re-shuffle, so the
-            // whole queue is in play again. MA only shuffles items after
-            // the current position, so the played prefix is first moved,
-            // item by item, to the end of the queue — the playing track
-            // itself is never moved and keeps playing uninterrupted.
-            if let info = try? await ma.queueInfo(queueID: pid),
-               let items = try? await ma.queueItems(queueID: pid, limit: 500),
-               info.currentIndex > 0, info.currentIndex < items.count {
-                let playedIDs = items.prefix(info.currentIndex).map { $0.queueItemID }
-                let shift = items.count - 1
-                for qid in playedIDs {
-                    // Each moved item lands at the end; the next played
-                    // item is again at the head of the queue.
-                    try? await ma.moveQueueItem(queueID: pid, queueItemID: qid, posShift: shift)
-                }
+            // Turning shuffle ON (user request): re-shuffle the WHOLE
+            // source playlist, already-played tracks included, while
+            // the playing track keeps playing. When the source
+            // playlist is unknown, fall back to pulling the played
+            // prefix of the queue back into the upcoming pool.
+            if !(await reshuffleWholePlaylist(queueID: pid)) {
+                await reshuffleQueuePlayedBack(queueID: pid)
             }
-            try? await ma.setShuffle(queueID: pid, enabled: true)
         }
         await refresh()
+    }
+
+    /// Rebuild the queue from the active playlist: append every
+    /// playlist track except the playing one, delete the old copies,
+    /// then turn shuffle on so MA randomizes everything after the
+    /// playing track. Returns false (queue left untouched) when the
+    /// playlist is unknown or the playing track is not in it.
+    private func reshuffleWholePlaylist(queueID pid: String) async -> Bool {
+        guard let active = storedActivePlaylist(),
+              let info = try? await ma.queueInfo(queueID: pid),
+              let items = try? await ma.queueItems(queueID: pid, limit: 500),
+              info.currentIndex >= 0, info.currentIndex < items.count else { return false }
+        let current = items[info.currentIndex]
+        guard let currentURI = current.uri,
+              let tracks = try? await ma.playlistTracks(itemID: active.providerItemID,
+                                                         providerInstance: active.providerInstance,
+                                                         limit: 500),
+              tracks.contains(where: { $0.uri == currentURI }) else { return false }
+        var addURIs = tracks.map { $0.uri }
+        if let i = addURIs.firstIndex(of: currentURI) { addURIs.remove(at: i) }
+        // Append FIRST: if this fails, the existing queue is untouched.
+        do {
+            try await ma.enqueueTracks(queueID: pid, uris: addURIs)
+        } catch {
+            return false
+        }
+        // Delete the old copies (everything queued before, except the
+        // playing item itself).
+        let oldIDs = Set(items.map { $0.queueItemID })
+        if let now = try? await ma.queueItems(queueID: pid, limit: 500) {
+            for item in now where oldIDs.contains(item.queueItemID) && item.queueItemID != current.queueItemID {
+                try? await ma.deleteQueueItem(queueID: pid, queueItemID: item.queueItemID)
+            }
+        }
+        try? await ma.setShuffle(queueID: pid, enabled: true)
+        return true
+    }
+
+    /// Fallback reshuffle for queues not built from a known playlist:
+    /// move the already-played prefix, item by item, to the end of
+    /// the queue, then turn shuffle on. MA only shuffles items after
+    /// the current position, so this puts the played tracks back in
+    /// play; the playing track itself is never moved.
+    private func reshuffleQueuePlayedBack(queueID pid: String) async {
+        if let info = try? await ma.queueInfo(queueID: pid),
+           let items = try? await ma.queueItems(queueID: pid, limit: 500),
+           info.currentIndex > 0, info.currentIndex < items.count {
+            let playedIDs = items.prefix(info.currentIndex).map { $0.queueItemID }
+            let shift = items.count - 1
+            for qid in playedIDs {
+                // Each moved item lands at the end; the next played
+                // item is again at the head of the queue.
+                try? await ma.moveQueueItem(queueID: pid, queueItemID: qid, posShift: shift)
+            }
+        }
+        try? await ma.setShuffle(queueID: pid, enabled: true)
     }
 
     func cycleRepeat() async {
