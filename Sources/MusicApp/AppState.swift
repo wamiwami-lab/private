@@ -369,8 +369,13 @@ final class AppState: ObservableObject {
     func toggleShuffle() async {
         guard let pid = ownPlayer?.id else { return }
         if queue.shuffleEnabled {
-            // Turning shuffle OFF: plain toggle, queue order untouched.
-            try? await ma.setShuffle(queueID: pid, enabled: false)
+            // Turning shuffle OFF (YouTube Music behavior): restore
+            // the source playlist's original order around the playing
+            // track. Falls back to a plain toggle, queue order
+            // untouched, when the source playlist is unknown.
+            if !(await restoreOriginalOrder(queueID: pid)) {
+                try? await ma.setShuffle(queueID: pid, enabled: false)
+            }
         } else {
             // Turning shuffle ON (user request): re-shuffle the WHOLE
             // source playlist, already-played tracks included, while
@@ -426,6 +431,57 @@ final class AppState: ObservableObject {
             return false
         }
         try? await ma.setShuffle(queueID: pid, enabled: true)
+        return true
+    }
+
+    /// Rebuild the queue in the source playlist's original order
+    /// (YouTube Music's shuffle-off behavior): append the playlist
+    /// tracks rotated around the playing track — the tracks after
+    /// it in the playlist first, then the ones before it — delete
+    /// the old copies, and turn shuffle off. The playing item is
+    /// never deleted or re-appended, so playback never stops.
+    /// Returns false when the playlist is unknown or the playing
+    /// track is not in it; the caller then just turns shuffle off.
+    private func restoreOriginalOrder(queueID pid: String) async -> Bool {
+        guard let active = storedActivePlaylist(),
+              let info = try? await ma.queueInfo(queueID: pid),
+              let items = try? await ma.queueItems(queueID: pid, limit: 500),
+              info.currentIndex >= 0, info.currentIndex < items.count else { return false }
+        let current = items[info.currentIndex]
+        guard let currentURI = current.uri,
+              let tracks = try? await ma.playlistTracks(itemID: active.providerItemID,
+                                                         providerInstance: active.providerInstance,
+                                                         limit: 500),
+              let curPos = tracks.firstIndex(where: { $0.uri == currentURI }) else { return false }
+        // Original order rotated around the playing track.
+        let ordered = Array(tracks[(curPos + 1)...]) + Array(tracks[..<curPos])
+        // Shuffle off FIRST, so the appended items keep this order
+        // instead of being folded into the shuffled tail.
+        try? await ma.setShuffle(queueID: pid, enabled: false)
+        if ordered.isEmpty { return true }
+        // Append FIRST: if this fails, only the shuffle flag changed.
+        do {
+            try await ma.enqueueTracks(queueID: pid, uris: ordered.map { $0.uri })
+        } catch {
+            return false
+        }
+        // Delete the old copies (everything queued before, except
+        // the playing item itself).
+        let oldIDs = Set(items.map { $0.queueItemID })
+        guard let now = try? await ma.queueItems(queueID: pid, limit: 500) else { return false }
+        for item in now where oldIDs.contains(item.queueItemID) && item.queueItemID != current.queueItemID {
+            try? await ma.deleteQueueItem(queueID: pid, queueItemID: item.queueItemID)
+        }
+        // Verify the old copies are really gone. If deletion failed,
+        // remove the copies appended above instead, so the queue is
+        // not left bloated, and report failure.
+        if let after = try? await ma.queueItems(queueID: pid, limit: 500),
+           after.contains(where: { oldIDs.contains($0.queueItemID) && $0.queueItemID != current.queueItemID }) {
+            for item in after where !oldIDs.contains(item.queueItemID) && item.queueItemID != current.queueItemID {
+                try? await ma.deleteQueueItem(queueID: pid, queueItemID: item.queueItemID)
+            }
+            return false
+        }
         return true
     }
 
