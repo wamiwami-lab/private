@@ -123,7 +123,7 @@ struct PlaylistTracksView: View {
                         // Play this specific track; the rest of the playlist
                         // follows in the queue (implemented in MAClient).
                         Task {
-                            await state.playPlaylist(playlist: playlist, trackIndex: index)
+                            await state.playPlaylist(playlist, trackIndex: index)
                         }
                     } content: {
                         TrackRow(track: track)
