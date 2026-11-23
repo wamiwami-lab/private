@@ -49,6 +49,7 @@ struct QueueView: View {
                         Task { await delete(at: offsets, base: base) }
                     }
                 }
+                .listRowBackground(Color.white.opacity(0.06))
                 if !played.isEmpty {
                     Section("再生済み") {
                         ForEach(played, id: \.item.id) { entry in
@@ -63,9 +64,13 @@ struct QueueView: View {
                             Task { await delete(at: offsets, base: 0) }
                         }
                     }
+                    .listRowBackground(Color.white.opacity(0.06))
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { AppBackground() }
             .navigationTitle("キュー")
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .task { await state.refresh() }
             .toolbar {
                 EditButton()
@@ -126,7 +131,7 @@ private struct QueueRow: View {
                         .fontWeight(isCurrent ? .bold : .regular)
                     if isCurrent {
                         Image(systemName: "speaker.wave.2.fill")
-                            .font(.caption).foregroundStyle(.blue)
+                            .font(.caption).foregroundStyle(appAccentOn)
                     }
                 }
                 HStack(spacing: 6) {
@@ -146,7 +151,7 @@ private struct QueueRow: View {
         .contentShape(Rectangle())
         .overlay {
             if flashing {
-                Color.gray.opacity(0.35)
+                Color.white.opacity(0.18)
             }
         }
         .onTapGesture {
@@ -174,7 +179,7 @@ private struct QueueRow: View {
             }
         }
         .frame(width: 44, height: 44)
-        .background(Color.gray.opacity(0.15))
+        .background(Color.white.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
