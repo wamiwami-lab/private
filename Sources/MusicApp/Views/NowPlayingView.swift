@@ -127,10 +127,16 @@ struct NowPlayingView: View {
         .shadow(color: .black.opacity(0.45), radius: 16, y: 8)
     }
 
+    // ジャケットがないときの仮ジャケット。試作Aの色（アンバー→橙→プラム）の
+    // グラデーションで、グレーの無地にしない。
     private var placeholderArt: some View {
         RoundedRectangle(cornerRadius: 16)
-            .fill(.white.opacity(0.12))
-            .overlay(Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.6)))
+            .fill(LinearGradient(
+                colors: [Color(red: 0.96, green: 0.66, blue: 0.24),
+                         Color(red: 0.89, green: 0.34, blue: 0.18),
+                         Color(red: 0.48, green: 0.18, blue: 0.55)],
+                startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.85)))
     }
 
     private var transport: some View {
