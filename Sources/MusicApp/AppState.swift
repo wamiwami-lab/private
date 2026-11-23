@@ -427,19 +427,38 @@ final class AppState: ObservableObject {
         let elapsed = info.elapsed
         let wasPlaying = info.state == "playing"
 
-        do {
-            try await ma.clearQueue(queueID: pid)
-            if !shuffled {
-                try? await ma.setShuffle(queueID: pid, enabled: false)
-            }
-            try await ma.enqueueTracks(queueID: pid, uris: newOrder)
-        } catch {
-            return false
+        try? await ma.clearQueue(queueID: pid)
+        if !shuffled {
+            try? await ma.setShuffle(queueID: pid, enabled: false)
         }
+        // Enqueue with retries and verification. Right after a
+        // clear, the server can briefly refuse play_media with
+        // "Queue is not available" while the player re-registers
+        // (seen in the server log on 2026-11-23, on the off->on
+        // toggle): a single failed enqueue there left the queue
+        // EMPTY and playback dead. Retry until the tracks have
+        // actually landed.
+        var landed = false
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(2)) }
+            try? await ma.enqueueTracks(queueID: pid, uris: newOrder)
+            if let check = try? await ma.queueInfo(queueID: pid), check.items > 0 {
+                landed = true
+                break
+            }
+        }
+        guard landed else { return false }
         if shuffled {
             try? await ma.setShuffle(queueID: pid, enabled: true)
         }
-        try? await ma.playQueueIndex(queueID: pid, index: 0)
+        // Starting playback can hit the same transient window;
+        // retry once before giving up.
+        do {
+            try await ma.playQueueIndex(queueID: pid, index: 0)
+        } catch {
+            try? await Task.sleep(for: .seconds(2))
+            try? await ma.playQueueIndex(queueID: pid, index: 0)
+        }
         if elapsed > 5 {
             try? await ma.seek(playerID: pid, position: Int(elapsed))
         }
