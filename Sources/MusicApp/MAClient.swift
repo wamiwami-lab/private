@@ -343,6 +343,14 @@ actor MAClient {
         ])
     }
 
+    /// Seek the player to a position in seconds (players/cmd/seek,
+    /// verified live on MA 2.10.12, 2026-11-23).
+    func seek(playerID: String, position: Int) async throws {
+        try await call("players/cmd/seek", args: [
+            "player_id": .string(playerID), "position": .number(Double(position)),
+        ])
+    }
+
     func clearQueue(queueID: String) async throws {
         try await call("player_queues/clear", args: ["queue_id": .string(queueID)])
     }
