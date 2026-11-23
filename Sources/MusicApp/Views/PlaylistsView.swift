@@ -4,10 +4,11 @@ struct PlaylistsView: View {
     @EnvironmentObject var state: AppState
     @State private var playlists: [MAPlaylist] = []
 
+    // 配置の作り直し（2026-11-23）：3列の小さなタイル＋名前の重ね書きをやめ、
+    // 2列の大きなタイルにし、名前はジャケットの下に独立して置く（カタログ型）。
     private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 16),
+        GridItem(.flexible(), spacing: 16),
     ]
 
     var body: some View {
@@ -15,7 +16,7 @@ struct PlaylistsView: View {
             ZStack {
                 AppBackground()
                 ScrollView {
-                LazyVGrid(columns: columns, spacing: 12) {
+                LazyVGrid(columns: columns, spacing: 22) {
                     ForEach(playlists) { playlist in
                         NavigationLink {
                             PlaylistTracksView(playlist: playlist)
@@ -25,7 +26,7 @@ struct PlaylistsView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(12)
+                .padding(16)
                 }
             }
             .navigationTitle("プレイリスト")
@@ -50,39 +51,35 @@ struct PlaylistsView: View {
     }
 }
 
-/// One square tile in the playlist grid: artwork filling the square,
-/// the playlist name overlaid at the bottom over a dark gradient
-/// (YouTube Music style).
+/// One catalog-style entry: a large square artwork with the playlist
+/// name set below it (not overlaid), so the artwork stays clean and the
+/// name reads at full contrast.
 struct PlaylistTile: View {
     let playlist: MAPlaylist
 
     var body: some View {
-        Color.white.opacity(0.10)
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if let s = playlist.imageURL, let url = URL(string: s) {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let img): img.resizable().scaledToFill()
-                        default: placeholderIcon
+        VStack(alignment: .leading, spacing: 8) {
+            Color.white.opacity(0.10)
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if let s = playlist.imageURL, let url = URL(string: s) {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let img): img.resizable().scaledToFill()
+                            default: placeholderIcon
+                            }
                         }
+                    } else {
+                        placeholderIcon
                     }
-                } else {
-                    placeholderIcon
                 }
-            }
-            .overlay(alignment: .bottomLeading) {
-                ZStack(alignment: .bottomLeading) {
-                    LinearGradient(colors: [.clear, .black.opacity(0.65)],
-                                   startPoint: .center, endPoint: .bottom)
-                    Text(playlist.name)
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .padding(8)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            Text(playlist.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private var placeholderIcon: some View {
@@ -110,6 +107,7 @@ struct PlaylistTracksView: View {
                         .padding()
                 }
                 if !tracks.isEmpty {
+                    header
                     Button {
                         Task { await state.playPlaylistShuffled(playlist) }
                     } label: {
@@ -119,12 +117,12 @@ struct PlaylistTracksView: View {
                             Text("シャッフル再生").bold()
                             Spacer()
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 6)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(appAccentDeep)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.bottom, 6)
                 }
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                     FlashRow {
@@ -136,9 +134,9 @@ struct PlaylistTracksView: View {
                     } content: {
                         TrackRow(track: track)
                             .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 10)
                     }
-                    Divider().padding(.leading, 72)
+                    Divider().padding(.leading, 86)
                 }
             }
             }
@@ -146,6 +144,46 @@ struct PlaylistTracksView: View {
         .navigationTitle(playlist.name)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task { await load() }
+    }
+
+    // 曲一覧の頭に、プレイリストの顔（ジャケット＋名前＋曲数）を置く。
+    private var header: some View {
+        HStack(spacing: 14) {
+            Group {
+                if let s = playlist.imageURL, let url = URL(string: s) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default: headerPlaceholder
+                        }
+                    }
+                } else {
+                    headerPlaceholder
+                }
+            }
+            .frame(width: 64, height: 64)
+            .background(Color.white.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(playlist.name)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Text("\(tracks.count) 曲")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+    }
+
+    private var headerPlaceholder: some View {
+        Image(systemName: "music.note.list")
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func load() async {
