@@ -4,7 +4,7 @@ import SwiftUI
 struct PressHighlightButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? Color.gray.opacity(0.35) : Color.clear)
+            .background(configuration.isPressed ? Color.white.opacity(0.18) : Color.clear)
     }
 }
 
@@ -30,7 +30,7 @@ struct FlashRow<Content: View>: View {
             content
         }
         .buttonStyle(PressHighlightButtonStyle())
-        .background(flashing ? Color.gray.opacity(0.35) : Color.clear)
+        .background(flashing ? Color.white.opacity(0.18) : Color.clear)
     }
 }
 
@@ -42,7 +42,9 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            ZStack {
+                AppBackground()
+                ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if results.isEmpty {
                         historyContent
@@ -73,6 +75,8 @@ struct SearchView: View {
             .searchable(text: $query, prompt: "曲名・アーティスト")
             .onSubmit(of: .search) { Task { await runSearch() } }
             .overlay { if searching { ProgressView() } }
+            }
+            .toolbarColorScheme(.dark, for: .navigationBar)
         }
     }
 
@@ -175,7 +179,7 @@ private struct RecentTrackArtwork: View {
             }
         }
         .frame(width: 92, height: 92)
-        .background(Color.gray.opacity(0.15))
+        .background(Color.white.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
@@ -206,7 +210,7 @@ struct TrackRow: View {
                 }
             }
             .frame(width: 44, height: 44)
-            .background(Color.gray.opacity(0.15))
+            .background(Color.white.opacity(0.12))
             .clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.name).lineLimit(1)
