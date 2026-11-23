@@ -55,7 +55,7 @@ struct SearchView: View {
                             } content: {
                                 TrackRow(track: track)
                                     .padding(.horizontal, 16)
-                                    .padding(.vertical, 8)
+                                    .padding(.vertical, 10)
                             }
                             .contextMenu {
                                 // Add-to-playlist exists in the MA API, but the YouTube
@@ -66,7 +66,7 @@ struct SearchView: View {
                                     Task { await addToFirstEditablePlaylist(track) }
                                 }
                             }
-                            Divider().padding(.leading, 72)
+                            Divider().padding(.leading, 86)
                         }
                     }
                 }
@@ -86,7 +86,7 @@ struct SearchView: View {
     private var historyContent: some View {
         if !state.recentTracks.isEmpty {
             Text("最近の検索")
-                .font(.headline)
+                .font(.title3.bold())
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 4)
@@ -102,7 +102,7 @@ struct SearchView: View {
                                     .font(.caption)
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                    .frame(width: 92, alignment: .leading)
+                                    .frame(width: 104, alignment: .leading)
                             }
                             .padding(4)
                         }
@@ -115,7 +115,7 @@ struct SearchView: View {
         if !state.searchHistory.isEmpty {
             HStack {
                 Text("検索履歴")
-                    .font(.headline)
+                    .font(.title3.bold())
                 Spacer()
                 Button("消去") { state.clearSearchHistory() }
                     .font(.caption)
@@ -178,7 +178,7 @@ private struct RecentTrackArtwork: View {
                 placeholder
             }
         }
-        .frame(width: 92, height: 92)
+        .frame(width: 104, height: 104)
         .background(Color.white.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
@@ -194,9 +194,11 @@ struct TrackRow: View {
     let track: MATrack
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             // Always render the artwork block so rows line up whether or
-            // not the track has artwork.
+            // not the track has artwork. Enlarged in the 2026-11-23
+            // layout pass (44 → 56) so rows read as track entries,
+            // not as a settings list.
             Group {
                 if let s = track.imageURL, let url = URL(string: s) {
                     AsyncImage(url: url) { phase in
@@ -209,13 +211,13 @@ struct TrackRow: View {
                     placeholderIcon
                 }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: 56, height: 56)
             .background(Color.white.opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            VStack(alignment: .leading, spacing: 2) {
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 3) {
                 Text(track.name).lineLimit(1)
                 Text(subtitle)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             if track.duration > 0 {
