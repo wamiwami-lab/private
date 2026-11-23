@@ -18,6 +18,8 @@ struct ContentView: View {
                 .tabItem { Label("設定", systemImage: "gearshape") }
                 .tag(3)
         }
+        .tint(appAccentOn)
+        .preferredColorScheme(.dark)
         .alert("エラー", isPresented: Binding(
             get: { state.errorText != nil },
             set: { if !$0 { state.errorText = nil } }
