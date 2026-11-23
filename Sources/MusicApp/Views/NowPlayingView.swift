@@ -79,30 +79,9 @@ struct NowPlayingView: View {
         }
     }
 
-    // アートワークを強くぼかして全面に敷き、暗く沈めたものを地にする。
-    // アートワークがないときは温かみのある黒のグラデーション。
+    // 地は全画面共通の AppBackground（アートワークで染まる背景）を使う。
     private var backgroundLayer: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.13, green: 0.11, blue: 0.10),
-                         Color(red: 0.05, green: 0.04, blue: 0.04)],
-                startPoint: .top, endPoint: .bottom)
-            if let urlString = state.queue.currentImageURL, let url = URL(string: urlString) {
-                AsyncImage(url: url) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: {
-                    Color.clear
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .blur(radius: 60)
-                .opacity(0.85)
-            }
-            LinearGradient(
-                colors: [Color.black.opacity(0.18), Color.black.opacity(0.55)],
-                startPoint: .top, endPoint: .bottom)
-        }
-        .ignoresSafeArea()
+        AppBackground()
     }
 
     private var progressBar: some View {
