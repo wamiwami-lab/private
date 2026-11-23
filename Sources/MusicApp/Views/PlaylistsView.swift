@@ -12,7 +12,9 @@ struct PlaylistsView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            ZStack {
+                AppBackground()
+                ScrollView {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(playlists) { playlist in
                         NavigationLink {
@@ -24,8 +26,10 @@ struct PlaylistsView: View {
                     }
                 }
                 .padding(12)
+                }
             }
             .navigationTitle("プレイリスト")
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .task { await load() }
             .refreshable { await load() }
         }
@@ -53,7 +57,7 @@ struct PlaylistTile: View {
     let playlist: MAPlaylist
 
     var body: some View {
-        Color.gray.opacity(0.15)
+        Color.white.opacity(0.10)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if let s = playlist.imageURL, let url = URL(string: s) {
@@ -96,10 +100,13 @@ struct PlaylistTracksView: View {
     @State private var loading = true
 
     var body: some View {
-        ScrollView {
+        ZStack {
+            AppBackground()
+            ScrollView {
             LazyVStack(spacing: 0) {
                 if loading {
                     ProgressView("読み込み中…")
+                        .tint(.white)
                         .padding()
                 }
                 if !tracks.isEmpty {
@@ -115,6 +122,7 @@ struct PlaylistTracksView: View {
                         .padding(.vertical, 4)
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(appAccentDeep)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                 }
@@ -133,8 +141,10 @@ struct PlaylistTracksView: View {
                     Divider().padding(.leading, 72)
                 }
             }
+            }
         }
         .navigationTitle(playlist.name)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .task { await load() }
     }
 
