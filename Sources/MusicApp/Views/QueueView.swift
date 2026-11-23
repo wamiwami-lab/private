@@ -123,9 +123,9 @@ private struct QueueRow: View {
     @State private var flashing = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             artwork
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(item.name).lineLimit(1)
                         .fontWeight(isCurrent ? .bold : .regular)
@@ -178,9 +178,9 @@ private struct QueueRow: View {
                 placeholderIcon
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 52, height: 52)
         .background(Color.white.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private var placeholderIcon: some View {
