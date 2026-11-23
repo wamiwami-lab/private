@@ -28,6 +28,25 @@ struct AppBackground: View {
                     .clipped()
                     .blur(radius: 60)
                     .opacity(0.85)
+                } else {
+                    // 再生していないときも「色に染まった地」にする。
+                    // 試作Aのジャケット色（アンバー→橙→プラム）を
+                    // 柔らかい色面として敷く。
+                    Circle()
+                        .fill(Color(red: 0.85, green: 0.38, blue: 0.12).opacity(0.50))
+                        .frame(width: geo.size.width * 1.15, height: geo.size.width * 1.15)
+                        .offset(x: -geo.size.width * 0.28, y: -geo.size.height * 0.30)
+                        .blur(radius: 90)
+                    Circle()
+                        .fill(Color(red: 0.38, green: 0.17, blue: 0.48).opacity(0.50))
+                        .frame(width: geo.size.width * 1.2, height: geo.size.width * 1.2)
+                        .offset(x: geo.size.width * 0.32, y: geo.size.height * 0.26)
+                        .blur(radius: 100)
+                    Circle()
+                        .fill(Color(red: 0.96, green: 0.62, blue: 0.20).opacity(0.32))
+                        .frame(width: geo.size.width * 0.8, height: geo.size.width * 0.8)
+                        .offset(x: geo.size.width * 0.30, y: -geo.size.height * 0.32)
+                        .blur(radius: 80)
                 }
                 LinearGradient(
                     colors: [Color.black.opacity(0.18), Color.black.opacity(0.55)],
