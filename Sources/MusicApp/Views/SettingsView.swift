@@ -45,7 +45,10 @@ struct SettingsView: View {
                     LabeledContent("プレイヤーID", value: state.ownPlayer?.id ?? "-")
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { AppBackground() }
             .navigationTitle("設定")
+            .toolbarColorScheme(.dark, for: .navigationBar)
         }
     }
 }
