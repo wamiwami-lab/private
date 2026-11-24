@@ -112,13 +112,21 @@ final class SendspinService: ObservableObject {
                 // with the static delay raised 1000 → 2000 ms instead, so
                 // the deeper playout cushion absorbs network jitter (the
                 // dropouts' likely cause, especially over Tailscale).
+                //
+                // Static delay raised 2000 → 6000 ms (2026-11-24): MA logs
+                // showed multi-second send stalls (up to 8.5 s) on the
+                // Tailscale-routed socket during long sessions; the stalls
+                // starve the clock-sync filter and trigger correction
+                // bursts heard as faint noise. A deeper initial cushion
+                // gives late chunks more room to land before their play
+                // time. Trade-off: track starts/skips take longer to sound.
                 bufferCapacity: 8_388_608,
                 supportedFormats: [
                     try AudioFormatSpec(codec: .flac, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .opus, channels: 2, sampleRate: 48_000, bitDepth: 16),
                     try AudioFormatSpec(codec: .pcm, channels: 2, sampleRate: 48_000, bitDepth: 16),
                 ],
-                initialStaticDelayMs: 2000
+                initialStaticDelayMs: 6000
             )
             let client = try SendspinClient(
                 clientId: Self.clientId,
