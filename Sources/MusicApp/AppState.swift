@@ -382,7 +382,8 @@ final class AppState: ObservableObject {
         await refresh()
     }
 
-    /// Clear the queue and rebuild it with the playing track first:
+    /// Rebuild the queue around the playing track (via an atomic
+    /// play_media "replace"):
     /// shuffle-on puts every other track of the source after it and
     /// lets MA randomize the tail (played tracks included, because
     /// the queue is brand new); shuffle-off restores the source
@@ -427,40 +428,37 @@ final class AppState: ObservableObject {
         let elapsed = info.elapsed
         let wasPlaying = info.state == "playing"
 
-        try? await ma.clearQueue(queueID: pid)
-        if !shuffled {
-            try? await ma.setShuffle(queueID: pid, enabled: false)
-        }
-        // Enqueue with retries and verification. Right after a
-        // clear, the server can briefly refuse play_media with
-        // "Queue is not available" while the player re-registers
-        // (seen in the server log on 2026-11-23, on the off->on
-        // toggle): a single failed enqueue there left the queue
-        // EMPTY and playback dead. Retry until the tracks have
-        // actually landed.
-        var landed = false
-        for attempt in 0..<4 {
-            if attempt > 0 { try? await Task.sleep(for: .seconds(2)) }
-            try? await ma.enqueueTracks(queueID: pid, uris: newOrder)
-            if let check = try? await ma.queueInfo(queueID: pid), check.items > 0 {
-                landed = true
-                break
-            }
-        }
-        guard landed else { return false }
-        if shuffled {
-            try? await ma.setShuffle(queueID: pid, enabled: true)
-        }
-        // Starting playback can hit the same transient window;
-        // retry once before giving up.
+        // Swap the queue atomically via play_media "replace" (the
+        // same path playlist playback uses): MA starts the first
+        // item — the playing track — itself. The previous approach
+        // (clear, then "add", then play_index) broke live on
+        // 2026-11-27: after a clear on the actively streaming
+        // Sendspin player, play_index answered "No playable item
+        // found" on the refilled queue and playback died; a failed
+        // refill could also leave the queue empty. With "replace"
+        // there is no empty-queue window and no play_index. Shuffle
+        // stays off during the swap so MA starts the intended first
+        // track, and is only enabled afterwards (MA then shuffles
+        // the upcoming items around the playing one).
+        try? await ma.setShuffle(queueID: pid, enabled: false)
         do {
-            try await ma.playQueueIndex(queueID: pid, index: 0)
+            try await ma.replaceQueue(queueID: pid, uris: newOrder)
         } catch {
-            try? await Task.sleep(for: .seconds(2))
-            try? await ma.playQueueIndex(queueID: pid, index: 0)
+            // The replace did not go through; the old queue is
+            // still in place, so let the caller fall back to MA's
+            // plain shuffle toggle.
+            return false
         }
         if elapsed > 5 {
-            try? await ma.seek(playerID: pid, position: Int(elapsed))
+            do {
+                try await ma.seek(playerID: pid, position: Int(elapsed))
+            } catch {
+                try? await Task.sleep(for: .seconds(2))
+                try? await ma.seek(playerID: pid, position: Int(elapsed))
+            }
+        }
+        if shuffled {
+            try? await ma.setShuffle(queueID: pid, enabled: true)
         }
         if !wasPlaying {
             try? await ma.cmd("pause", playerID: pid)
