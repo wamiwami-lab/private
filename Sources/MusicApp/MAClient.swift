@@ -366,6 +366,19 @@ actor MAClient {
         ])
     }
 
+    /// Replace the whole queue with the given tracks and start
+    /// playing the first one (play_media option "replace"). This is
+    /// the same mechanism playlist playback uses: MA starts the
+    /// first item itself, so no separate play_index is needed.
+    func replaceQueue(queueID: String, uris: [String]) async throws {
+        guard !uris.isEmpty else { return }
+        try await call("player_queues/play_media", args: [
+            "queue_id": .string(queueID),
+            "media": .array(uris.map { JSONValue.string($0) }),
+            "option": .string("replace"),
+        ])
+    }
+
     // MARK: - Artwork cache
 
     private func loadArtworkCache() -> [String: String] {
