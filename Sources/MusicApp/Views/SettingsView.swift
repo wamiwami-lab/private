@@ -28,17 +28,35 @@ struct SettingsView: View {
                         Text("保存しました").font(.caption).foregroundStyle(.green)
                     }
                 }
+                Section("再生経路") {
+                    Toggle("直接再生（MAを経由しない）", isOn: $state.directMode)
+                        .onChange(of: state.directMode) { _, _ in
+                            Task { await state.connect() }
+                        }
+                    Text("直接再生では、K70の中継サーバーから音源ファイルを受け取ってこのアプリ自身が再生します（EQ内蔵）。プレイリストの表示には引き続きMAを使います。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("中継サーバーの状態", value: state.direct.statusText)
+                }
                 Section("Sendspin（iPhone再生）") {
                     LabeledContent("状態", value: state.sendspin.statusText)
                     LabeledContent("プレイヤー名", value: SendspinService.clientName)
                     Button("再接続") { Task { await state.connect() } }
                 }
                 Section("イコライザー") {
-                    Button("EQプリセット『perfect』を適用（出力 -11dB）") {
-                        Task { await state.applyPerfectEQ() }
+                    if state.directMode {
+                        Toggle("EQを無効化（バイパス）", isOn: Binding(
+                            get: { state.direct.eqBypass },
+                            set: { state.direct.eqBypass = $0 }
+                        ))
+                        Text("直接再生では『perfect』プリセット（出力 -11dB）が常時かかっています。バイパスで素の音と聴き比べできます。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Button("EQプリセット『perfect』を適用（出力 -11dB）") {
+                            Task { await state.applyPerfectEQ() }
+                        }
+                        Text("このアプリ自身のプレイヤーにだけ適用します。Echo やテレビの設定は変更しません。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("このアプリ自身のプレイヤーにだけ適用します。Echo やテレビの設定は変更しません。")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("情報") {
                     LabeledContent("自分のプレイヤー", value: state.ownPlayer?.name ?? "未検出")

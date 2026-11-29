@@ -38,7 +38,12 @@ struct SearchView: View {
     @EnvironmentObject var state: AppState
     @State private var query = ""
     @State private var results: [MATrack] = []
+    @State private var directResults: [DirectTrack] = []
     @State private var searching = false
+
+    private var hasResults: Bool {
+        state.directMode ? !directResults.isEmpty : !results.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
@@ -46,8 +51,19 @@ struct SearchView: View {
                 AppBackground()
                 ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if results.isEmpty {
+                    if !hasResults {
                         historyContent
+                    } else if state.directMode {
+                        ForEach(Array(directResults.enumerated()), id: \.element.id) { idx, track in
+                            FlashRow {
+                                Task { await state.playDirectList(directResults, index: idx) }
+                            } content: {
+                                DirectTrackRow(track: track)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                            }
+                            Divider().padding(.leading, 86)
+                        }
                     } else {
                         ForEach(results) { track in
                             FlashRow {
@@ -149,7 +165,11 @@ struct SearchView: View {
         state.recordSearchQuery(query)
         searching = true
         defer { searching = false }
-        results = (try? await state.ma.searchTracks(query: query)) ?? []
+        if state.directMode {
+            directResults = (try? await state.relay.search(query: query)) ?? []
+        } else {
+            results = (try? await state.ma.searchTracks(query: query)) ?? []
+        }
     }
 
     private func addToFirstEditablePlaylist(_ track: MATrack) async {
@@ -241,4 +261,50 @@ struct TrackRow: View {
 
 func formatDuration(_ seconds: Int) -> String {
     "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
+}
+
+/// Row for relay (direct route) search results; same layout as TrackRow.
+struct DirectTrackRow: View {
+    let track: DirectTrack
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Group {
+                if let s = track.thumbnailURL, let url = URL(string: s) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default: placeholderIcon
+                        }
+                    }
+                } else {
+                    placeholderIcon
+                }
+            }
+            .frame(width: 56, height: 56)
+            .background(Color.white.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(track.title).lineLimit(1)
+                Text(subtitle)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            if track.duration > 0 {
+                Text(formatDuration(track.duration)).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var placeholderIcon: some View {
+        Image(systemName: "music.note")
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var subtitle: String {
+        if track.artist.isEmpty { return track.album }
+        if track.album.isEmpty { return track.artist }
+        return "\(track.artist) • \(track.album)"
+    }
 }

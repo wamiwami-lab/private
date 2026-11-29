@@ -32,7 +32,11 @@ struct NowPlayingView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .sheet(isPresented: $showQueue) {
-                QueueView()
+                if state.directMode {
+                    DirectQueueView()
+                } else {
+                    QueueView()
+                }
             }
         }
     }
@@ -44,7 +48,7 @@ struct NowPlayingView: View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let urlString = state.queue.currentImageURL, let url = URL(string: urlString) {
+                if let urlString = state.npImageURL, let url = URL(string: urlString) {
                     AsyncImage(url: url) { img in
                         img.resizable().scaledToFill()
                     } placeholder: {
@@ -73,11 +77,11 @@ struct NowPlayingView: View {
     // 曲名はセンタリングをやめ、レコードのクレジットのように左寄せの大見出し。
     private var caption: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(state.queue.currentItemName.isEmpty ? "再生していません" : state.queue.currentItemName)
+            Text(state.npTitle.isEmpty ? "再生していません" : state.npTitle)
                 .font(.title.bold())
                 .foregroundStyle(.white)
                 .lineLimit(2)
-            Text(state.queue.currentItemArtist)
+            Text(state.npArtist)
                 .font(.body)
                 .foregroundStyle(.white.opacity(0.72))
                 .lineLimit(1)
@@ -88,7 +92,7 @@ struct NowPlayingView: View {
     // 下部の操作デッキ：プログレス→トランスポート→副操作→音量→状態。
     private var deck: some View {
         VStack(spacing: 18) {
-            if state.queue.duration > 0 {
+            if state.npDuration > 0 {
                 progressBar
             }
             transport
@@ -97,16 +101,16 @@ struct NowPlayingView: View {
                     Task { await state.toggleShuffle() }
                 } label: {
                     Image(systemName: "shuffle")
-                        .foregroundStyle(state.queue.shuffleEnabled ? accentOn : .white.opacity(0.45))
+                        .foregroundStyle(state.npShuffle ? accentOn : .white.opacity(0.45))
                 }
                 Button {
                     Task { await state.cycleRepeat() }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: state.queue.repeatMode == "one" ? "repeat.1" : "repeat")
-                            .foregroundStyle(state.queue.repeatMode == "off" ? .white.opacity(0.45) : accentOn)
-                        if state.queue.repeatMode != "off" {
-                            Text(state.queue.repeatMode)
+                        Image(systemName: state.npRepeat == "one" ? "repeat.1" : "repeat")
+                            .foregroundStyle(state.npRepeat == "off" ? .white.opacity(0.45) : accentOn)
+                        if state.npRepeat != "off" {
+                            Text(state.npRepeat)
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.7))
                         }
@@ -124,7 +128,7 @@ struct NowPlayingView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "list.number")
-                        Text("\(state.queue.items) 曲")
+                        Text("\(state.npQueueCount) 曲")
                             .font(.subheadline)
                     }
                     .foregroundStyle(.white.opacity(0.9))
@@ -132,7 +136,7 @@ struct NowPlayingView: View {
             }
             .font(.title3)
             volumeRow
-            Text(state.sendspin.statusText)
+            Text(state.npStatusText)
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.6))
         }
@@ -144,14 +148,14 @@ struct NowPlayingView: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.25))
                     Capsule().fill(.white)
-                        .frame(width: geo.size.width * CGFloat(min(state.queue.elapsed, state.queue.duration) / state.queue.duration))
+                        .frame(width: geo.size.width * CGFloat(min(state.npElapsed, state.npDuration) / state.npDuration))
                 }
             }
             .frame(height: 6)
             HStack {
-                Text(timeText(state.queue.elapsed))
+                Text(timeText(state.npElapsed))
                 Spacer()
-                Text("-" + timeText(max(state.queue.duration - state.queue.elapsed, 0)))
+                Text("-" + timeText(max(state.npDuration - state.npElapsed, 0)))
             }
             .font(.caption)
             .foregroundStyle(.white.opacity(0.65))
@@ -172,7 +176,7 @@ struct NowPlayingView: View {
             Button { Task { await state.playPause() } } label: {
                 ZStack {
                     Circle().fill(.white.opacity(0.16)).frame(width: 88, height: 88)
-                    Image(systemName: state.queue.state == "playing" ? "pause.fill" : "play.fill")
+                    Image(systemName: state.npIsPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 38))
                 }
             }

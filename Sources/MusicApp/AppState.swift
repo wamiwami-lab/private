@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MediaPlayer
 import SwiftUI
@@ -7,6 +8,16 @@ import UIKit
 final class AppState: ObservableObject {
     let ma = MAClient()
     let sendspin = SendspinService()
+    let relay = RelayClient()
+    let direct = DirectPlayer()
+
+    /// Playback route: false = Music Assistant + Sendspin (original),
+    /// true = direct route (K70 relay + local AVAudioEngine playback
+    /// with EQ, added 2026-11-29). Persisted across launches.
+    private static let directModeKey = "musicapp.directMode"
+    @Published var directMode: Bool = UserDefaults.standard.bool(forKey: AppState.directModeKey) {
+        didSet { UserDefaults.standard.set(directMode, forKey: Self.directModeKey) }
+    }
 
     @Published var isReady = false
     @Published var errorText: String?
@@ -19,6 +30,7 @@ final class AppState: ObservableObject {
     @Published var volume: Double = 30
 
     private var pollTask: Task<Void, Never>?
+    private var cancellables = Set<AnyCancellable>()
     private var remoteCommandsSetUp = false
     private var artworkURL: String?
     private var artworkImage: UIImage?
@@ -62,6 +74,12 @@ final class AppState: ObservableObject {
     }
 
     init() {
+        direct.relay = relay
+        // Views observe AppState only; re-emit the direct player's
+        // changes so the Now Playing UI follows it in direct mode.
+        direct.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         if let arr = UserDefaults.standard.array(forKey: Self.searchHistoryKey) as? [String] {
             searchHistory = arr
         }
@@ -103,28 +121,59 @@ final class AppState: ObservableObject {
     /// Play a track chosen from search results: remember it in the
     /// recents row, then play it.
     func playFromSearch(_ track: MATrack) async {
-        guard let pid = ownPlayer?.id else { return }
         recordRecentTrack(track)
         clearActivePlaylist()
+        if directMode {
+            if let dt = DirectTrack(track) {
+                await direct.play(tracks: [dt], index: 0)
+            } else {
+                errorText = "この曲は直接再生できません（YouTube以外の音源です）。"
+            }
+            return
+        }
+        guard let pid = ownPlayer?.id else { return }
         try? await ma.playMedia(queueID: pid, mediaURI: track.uri)
         await refresh()
     }
 
     /// Play a track from the recents row (moves it back to the front).
     func playRecentTrack(_ rec: RecentTrack) async {
-        guard let pid = ownPlayer?.id else { return }
         recentTracks.removeAll { $0.uri == rec.uri }
         recentTracks.insert(rec, at: 0)
         persistRecentTracks()
         clearActivePlaylist()
+        if directMode {
+            if let dt = DirectTrack(rec) {
+                await direct.play(tracks: [dt], index: 0)
+            }
+            return
+        }
+        guard let pid = ownPlayer?.id else { return }
         try? await ma.playMedia(queueID: pid, mediaURI: rec.uri)
         await refresh()
+    }
+
+    /// Play from relay search results: the whole result list becomes
+    /// the direct queue, starting at the tapped row.
+    func playDirectList(_ tracks: [DirectTrack], index: Int) async {
+        clearActivePlaylist()
+        await direct.play(tracks: tracks, index: index)
     }
 
     /// Start a whole playlist in shuffle mode (the playlist screen's
     /// shuffle button).
     func playPlaylistShuffled(_ playlist: MAPlaylist) async {
         rememberActivePlaylist(playlist)
+        if directMode {
+            guard let pid = playlist.providerItemID, let inst = playlist.providerInstance,
+                  let maTracks = try? await ma.playlistTracks(itemID: pid, providerInstance: inst, limit: 500)
+            else { return }
+            let converted = maTracks.compactMap { DirectTrack($0) }
+            guard !converted.isEmpty else { return }
+            direct.shuffleEnabled = true
+            await direct.play(tracks: converted, index: 0)
+            return
+        }
         try? await ma.playPlaylistShuffled(playlist: playlist)
         await refresh()
     }
@@ -134,6 +183,18 @@ final class AppState: ObservableObject {
     /// the queue from all of it.
     func playPlaylist(_ playlist: MAPlaylist, trackIndex: Int) async {
         rememberActivePlaylist(playlist)
+        if directMode {
+            guard let pid = playlist.providerItemID, let inst = playlist.providerInstance,
+                  let maTracks = try? await ma.playlistTracks(itemID: pid, providerInstance: inst, limit: 500),
+                  maTracks.indices.contains(trackIndex)
+            else { return }
+            let targetURI = maTracks[trackIndex].uri
+            let converted = maTracks.compactMap { DirectTrack($0) }
+            guard let start = converted.firstIndex(where: { $0.videoId == DirectTrack.videoId(fromMAURI: targetURI) })
+            else { return }
+            await direct.play(tracks: converted, index: start)
+            return
+        }
         try? await ma.playPlaylistTrack(playlist: playlist, trackIndex: trackIndex)
         await refresh()
     }
@@ -143,8 +204,14 @@ final class AppState: ObservableObject {
     }
 
     /// Connect both planes: Sendspin (audio) and the MA API (control).
+    /// In direct mode the relay is the only hard requirement; MA is
+    /// connected best-effort because playlists still come from it.
     func connect() async {
         errorText = nil
+        if directMode {
+            await connectDirect()
+            return
+        }
         let host = self.host
         guard !host.isEmpty, let token = KeychainStore.load(key: SettingsKeys.maToken), !token.isEmpty else {
             errorText = "設定タブでサーバーのアドレスとトークンを入力してください。"
@@ -160,6 +227,29 @@ final class AppState: ObservableObject {
         } catch {
             errorText = "Music Assistant への接続に失敗しました: \(error.localizedDescription)"
         }
+    }
+
+    /// Direct-route connect: configure the relay, check its health,
+    /// then try MA silently for playlist browsing.
+    private func connectDirect() async {
+        let host = self.host
+        guard !host.isEmpty else {
+            errorText = "設定タブでサーバーのアドレスを入力してください。"
+            return
+        }
+        setupRemoteCommands()
+        relay.configure(host: host)
+        direct.setVolume(percent: volume)
+        if await relay.health() {
+            isReady = true
+        } else {
+            errorText = "中継サーバー（\(host):55225）に接続できませんでした。"
+        }
+        if let token = KeychainStore.load(key: SettingsKeys.maToken), !token.isEmpty {
+            try? await ma.connect(host: host, token: token)
+            await discoverOwnPlayer()
+        }
+        startPolling()
     }
 
     /// Our own MA player is the Sendspin registration whose name matches the
@@ -184,6 +274,23 @@ final class AppState: ObservableObject {
     /// that is still connected is left alone, because rebuilding it
     /// restarts playback.
     func reconnectIfNeeded() async {
+        if directMode {
+            // No sockets to rebuild on the direct route: just re-point
+            // the relay and re-check its health.
+            let host = self.host
+            guard !host.isEmpty else { return }
+            setupRemoteCommands()
+            relay.configure(host: host)
+            if await relay.health() { isReady = true }
+            let authed = await ma.isAuthed
+            if !authed,
+               let token = KeychainStore.load(key: SettingsKeys.maToken), !token.isEmpty {
+                try? await ma.connect(host: host, token: token)
+                await discoverOwnPlayer()
+            }
+            startPolling()
+            return
+        }
         if await ma.isAuthed, sendspin.isConnected, await ma.ping() {
             return
         }
@@ -234,6 +341,10 @@ final class AppState: ObservableObject {
     }
 
     func refresh() async {
+        if directMode {
+            updateNowPlayingInfoDirect()
+            return
+        }
         guard let pid = ownPlayer?.id else {
             await discoverOwnPlayer()
             return
@@ -335,38 +446,113 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Now Playing info for the direct route (same shape as the MA
+    /// version, fed from DirectPlayer instead of the MA queue).
+    private func updateNowPlayingInfoDirect() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard let track = direct.currentTrack else {
+            center.nowPlayingInfo = nil
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyArtist: track.artist,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: direct.elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: direct.isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
+        if direct.duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = direct.duration
+        }
+        if let img = artworkImage {
+            info[MPMediaItemPropertyArtwork] = Self.makeArtwork(img)
+        }
+        center.nowPlayingInfo = info
+
+        if let urlString = track.thumbnailURL, urlString != artworkURL {
+            artworkURL = urlString
+            artworkImage = nil
+            if let url = URL(string: urlString) {
+                Task { [weak self] in
+                    if let (data, _) = try? await URLSession.shared.data(from: url),
+                       let img = UIImage(data: data) {
+                        self?.artworkImage = img
+                        self?.updateNowPlayingInfoDirect()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Unified now-playing values (MA queue or direct player)
+
+    var npTitle: String { directMode ? (direct.currentTrack?.title ?? "") : queue.currentItemName }
+    var npArtist: String { directMode ? (direct.currentTrack?.artist ?? "") : queue.currentItemArtist }
+    var npImageURL: String? { directMode ? direct.currentTrack?.thumbnailURL : queue.currentImageURL }
+    var npElapsed: Double { directMode ? direct.elapsed : queue.elapsed }
+    var npDuration: Double { directMode ? direct.duration : queue.duration }
+    var npIsPlaying: Bool { directMode ? direct.isPlaying : queue.state == "playing" }
+    var npShuffle: Bool { directMode ? direct.shuffleEnabled : queue.shuffleEnabled }
+    var npRepeat: String { directMode ? direct.repeatMode : queue.repeatMode }
+    var npQueueCount: Int { directMode ? direct.queue.count : queue.items }
+    var npStatusText: String { directMode ? direct.statusText : sendspin.statusText }
+
     // MARK: transport shortcuts used by the views
 
     func playPause() async {
+        if directMode {
+            await direct.playPause()
+            return
+        }
         guard let pid = ownPlayer?.id else { return }
         try? await ma.cmd(queue.state == "playing" ? "pause" : "play", playerID: pid)
         await refresh()
     }
 
     func stop() async {
+        if directMode {
+            direct.stopPlayback()
+            return
+        }
         guard let pid = ownPlayer?.id else { return }
         try? await ma.cmd("stop", playerID: pid)
         await refresh()
     }
 
     func next() async {
+        if directMode {
+            await direct.next()
+            return
+        }
         guard let pid = ownPlayer?.id else { return }
         try? await ma.cmd("next", playerID: pid)
         await refresh()
     }
 
     func previous() async {
+        if directMode {
+            await direct.previous()
+            return
+        }
         guard let pid = ownPlayer?.id else { return }
         try? await ma.cmd("previous", playerID: pid)
         await refresh()
     }
 
     func applyVolume() async {
+        if directMode {
+            direct.setVolume(percent: volume)
+            return
+        }
         guard let pid = ownPlayer?.id else { return }
         try? await ma.setVolume(playerID: pid, level: Int(volume))
     }
 
     func toggleShuffle() async {
+        if directMode {
+            direct.toggleShuffle()
+            return
+        }
         guard let pid = ownPlayer?.id else { return }
         // Rebuild the queue from scratch around the playing track.
         // In-place editing cannot work: MA silently refuses
@@ -467,6 +653,10 @@ final class AppState: ObservableObject {
     }
 
     func cycleRepeat() async {
+        if directMode {
+            direct.cycleRepeat()
+            return
+        }
         guard let pid = ownPlayer?.id else { return }
         let next = switch queue.repeatMode {
         case "off": "all"

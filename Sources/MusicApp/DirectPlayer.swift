@@ -1,0 +1,374 @@
+import AVFoundation
+import Foundation
+
+/// Direct playback route: downloads each track's audio file from the
+/// K70 relay and plays it locally through AVAudioEngine with the
+/// "perfect" parametric EQ inserted (player -> EQ -> output).
+///
+/// Why this exists (2026-11-29): the MA/Sendspin route's faint noise is
+/// suspected to come from SendspinKit's clock-sync correction reacting
+/// to multi-second send stalls on the Tailscale-routed socket. A plain
+/// file download has no sync to correct: the whole track is buffered
+/// locally before (and while) it plays, so network jitter cannot bend
+/// the audio. This player is the A/B counterpart to SendspinService.
+@MainActor
+final class DirectPlayer: ObservableObject {
+    @Published private(set) var queue: [DirectTrack] = []
+    @Published private(set) var currentIndex: Int = -1
+    @Published private(set) var isPlaying = false
+    @Published private(set) var elapsed: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var isLoading = false
+    @Published var shuffleEnabled = false
+    @Published var repeatMode = "off" // off / all / one
+    @Published var eqBypass = false {
+        didSet { eq.bypass = eqBypass }
+    }
+    @Published private(set) var statusText = "直接再生: 待機中"
+
+    /// Set by AppState; the relay client knows the server address.
+    var relay: RelayClient?
+
+    var currentTrack: DirectTrack? {
+        queue.indices.contains(currentIndex) ? queue[currentIndex] : nil
+    }
+
+    private let engine = AVAudioEngine()
+    private let playerNode = AVAudioPlayerNode()
+    private let eq = AVAudioUnitEQ(numberOfBands: EQPreset.bands.count)
+    private var engineReady = false
+
+    private var currentFile: AVAudioFile?
+    private var segmentStartFrame: AVAudioFramePosition = 0
+    private var playOrder: [Int] = []
+    private var orderPos: Int = 0
+    private var generation = 0
+    private var progressTask: Task<Void, Never>?
+    private var inflight: [String: Task<URL?, Never>] = [:]
+    private var interruptionObserver: NSObjectProtocol?
+    private var wasPlayingBeforeInterruption = false
+
+    // MARK: - Engine setup
+
+    /// Q -> bandwidth in octaves, the unit AVAudioUnitEQ expects.
+    private static func bandwidthOctaves(q: Double) -> Double {
+        2.0 * asinh(1.0 / (2.0 * q)) / log(2.0)
+    }
+
+    private func setupEngineIfNeeded() {
+        guard !engineReady else { return }
+        engineReady = true
+        for (i, band) in EQPreset.bands.enumerated() {
+            let p = eq.bands[i]
+            p.filterType = .parametric
+            p.frequency = Float(band.1)
+            p.gain = Float(band.2)
+            p.bandwidth = Float(Self.bandwidthOctaves(q: band.3))
+            p.bypass = false
+        }
+        eq.globalGain = Float(EQPreset.outputGainIPhone)
+        eq.bypass = eqBypass
+        engine.attach(playerNode)
+        engine.attach(eq)
+        engine.connect(playerNode, to: eq, format: nil)
+        engine.connect(eq, to: engine.mainMixerNode, format: nil)
+        engine.prepare()
+        observeInterruptions()
+    }
+
+    private func activateSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true)
+    }
+
+    private func observeInterruptions() {
+        guard interruptionObserver == nil else { return }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                switch type {
+                case .began:
+                    if self.isPlaying {
+                        self.wasPlayingBeforeInterruption = true
+                        self.playerNode.pause()
+                        self.isPlaying = false
+                    }
+                case .ended:
+                    let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                    if self.wasPlayingBeforeInterruption,
+                       AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) {
+                        self.wasPlayingBeforeInterruption = false
+                        await self.playPause()
+                    }
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+
+    // MARK: - Queue entry points
+
+    func play(tracks: [DirectTrack], index: Int) async {
+        guard tracks.indices.contains(index) else { return }
+        queue = tracks
+        if shuffleEnabled {
+            var rest = tracks.indices.filter { $0 != index }
+            rest.shuffle()
+            playOrder = [index] + rest
+            orderPos = 0
+        } else {
+            playOrder = Array(tracks.indices)
+            orderPos = index
+        }
+        currentIndex = index
+        await startCurrent()
+    }
+
+    /// Jump to a queue position (the direct queue view's row tap).
+    func playAt(queueIndex: Int) async {
+        guard queue.indices.contains(queueIndex) else { return }
+        if let pos = playOrder.firstIndex(of: queueIndex) {
+            orderPos = pos
+        } else {
+            playOrder = Array(queue.indices)
+            orderPos = queueIndex
+        }
+        currentIndex = queueIndex
+        await startCurrent()
+    }
+
+    func playPause() async {
+        if isPlaying {
+            playerNode.pause()
+            isPlaying = false
+            return
+        }
+        if currentFile != nil {
+            activateSession()
+            try? engine.start()
+            playerNode.play()
+            isPlaying = true
+            startProgressLoop()
+        } else if currentTrack != nil {
+            await startCurrent()
+        }
+    }
+
+    func stopPlayback() {
+        generation += 1
+        playerNode.stop()
+        isPlaying = false
+        isLoading = false
+        elapsed = 0
+        segmentStartFrame = 0
+        currentFile = nil
+        statusText = "直接再生: 停止"
+    }
+
+    func next() async {
+        if !advanceInOrder(wrap: repeatMode == "all") {
+            await startCurrent() // at the end with repeat off: restart
+        }
+    }
+
+    func previous() async {
+        if elapsed > 3 {
+            await startCurrent()
+            return
+        }
+        if orderPos > 0 {
+            orderPos -= 1
+            currentIndex = playOrder[orderPos]
+            await startCurrent()
+        } else {
+            await startCurrent()
+        }
+    }
+
+    func toggleShuffle() {
+        shuffleEnabled.toggle()
+        guard queue.indices.contains(currentIndex) else { return }
+        if shuffleEnabled {
+            var rest = queue.indices.filter { $0 != currentIndex }
+            rest.shuffle()
+            playOrder = [currentIndex] + rest
+            orderPos = 0
+        } else {
+            playOrder = Array(queue.indices)
+            orderPos = currentIndex
+        }
+        prefetchNext()
+    }
+
+    func cycleRepeat() {
+        repeatMode = switch repeatMode {
+        case "off": "all"
+        case "all": "one"
+        default: "off"
+        }
+    }
+
+    func setVolume(percent: Double) {
+        engine.mainMixerNode.outputVolume = Float(max(0, min(100, percent)) / 100.0)
+    }
+
+    func seek(to seconds: Double) async {
+        guard let file = currentFile else { return }
+        let sr = file.processingFormat.sampleRate
+        let frame = AVAudioFramePosition(seconds * sr)
+        guard frame >= 0, frame < file.length else { return }
+        let wasPlaying = isPlaying
+        generation += 1
+        let gen = generation
+        playerNode.stop()
+        segmentStartFrame = frame
+        elapsed = seconds
+        playerNode.scheduleSegment(
+            file, startingFrame: frame,
+            frameCount: AVAudioFrameCount(file.length - frame),
+            at: nil, completionCallbackType: .dataPlayedBack
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handleCompletion(generation: gen) }
+        }
+        if wasPlaying {
+            try? engine.start()
+            playerNode.play()
+        }
+    }
+
+    // MARK: - Internals
+
+    private func startCurrent() async {
+        guard let track = currentTrack else { return }
+        generation += 1
+        let gen = generation
+        isLoading = true
+        statusText = "直接再生: 読み込み中"
+        guard let fileURL = await localFile(for: track) else {
+            if gen == generation {
+                isLoading = false
+                isPlaying = false
+                statusText = "直接再生: 音源の取得に失敗しました"
+            }
+            return
+        }
+        guard gen == generation else { return }
+        do {
+            let file = try AVAudioFile(forReading: fileURL)
+            setupEngineIfNeeded()
+            activateSession()
+            playerNode.stop()
+            currentFile = file
+            duration = Double(file.length) / file.processingFormat.sampleRate
+            segmentStartFrame = 0
+            elapsed = 0
+            playerNode.scheduleFile(
+                file, at: nil, completionCallbackType: .dataPlayedBack
+            ) { [weak self] _ in
+                Task { @MainActor in self?.handleCompletion(generation: gen) }
+            }
+            try engine.start()
+            playerNode.play()
+            isPlaying = true
+            isLoading = false
+            statusText = "直接再生: 再生中"
+            startProgressLoop()
+            prefetchNext()
+        } catch {
+            isLoading = false
+            isPlaying = false
+            statusText = "直接再生: 再生エラー \(error.localizedDescription)"
+        }
+    }
+
+    private func handleCompletion(generation gen: Int) {
+        guard gen == generation, isPlaying else { return }
+        if repeatMode == "one" {
+            Task { await startCurrent() }
+            return
+        }
+        if !advanceInOrder(wrap: repeatMode == "all") {
+            isPlaying = false
+            elapsed = duration
+            statusText = "直接再生: 再生終了"
+        }
+    }
+
+    @discardableResult
+    private func advanceInOrder(wrap: Bool) -> Bool {
+        if orderPos + 1 < playOrder.count {
+            orderPos += 1
+        } else if wrap, !playOrder.isEmpty {
+            orderPos = 0
+        } else {
+            return false
+        }
+        currentIndex = playOrder[orderPos]
+        Task { await startCurrent() }
+        return true
+    }
+
+    private func startProgressLoop() {
+        progressTask?.cancel()
+        progressTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.isPlaying, let file = self.currentFile,
+                   let nt = self.playerNode.lastRenderTime,
+                   let pt = self.playerNode.playerTime(forNodeTime: nt) {
+                    let sr = file.processingFormat.sampleRate
+                    var e = Double(self.segmentStartFrame + pt.sampleTime) / sr
+                    if self.duration > 0 { e = min(e, self.duration) }
+                    self.elapsed = e
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    private func prefetchNext() {
+        let nextPos = orderPos + 1
+        guard nextPos < playOrder.count else { return }
+        let track = queue[playOrder[nextPos]]
+        Task { _ = await localFile(for: track) }
+    }
+
+    // MARK: - Download + cache
+
+    private func cacheDirectory() -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("direct-audio", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func localFile(for track: DirectTrack) async -> URL? {
+        let dest = cacheDirectory().appendingPathComponent(track.videoId + ".m4a")
+        if FileManager.default.fileExists(atPath: dest.path) { return dest }
+        if let task = inflight[track.videoId] { return await task.value }
+        guard let url = relay?.trackURL(videoId: track.videoId) else { return nil }
+        let task = Task { () -> URL? in
+            do {
+                let (tmp, resp) = try await URLSession.shared.download(from: url)
+                guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+                try? FileManager.default.removeItem(at: dest)
+                try FileManager.default.moveItem(at: tmp, to: dest)
+                return dest
+            } catch {
+                return nil
+            }
+        }
+        inflight[track.videoId] = task
+        let result = await task.value
+        inflight[track.videoId] = nil
+        return result
+    }
+}
