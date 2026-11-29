@@ -29,6 +29,10 @@ final class DirectPlayer: ObservableObject {
     /// Set by AppState; the relay client knows the server address.
     var relay: RelayClient?
 
+    init() {
+        loadLibrary()
+    }
+
     var currentTrack: DirectTrack? {
         queue.indices.contains(currentIndex) ? queue[currentIndex] : nil
     }
@@ -359,6 +363,9 @@ final class DirectPlayer: ObservableObject {
     }
 
     private func localFile(for track: DirectTrack) async -> URL? {
+        // Saved library copies live in Documents and are never
+        // purged by iOS; they win over the playback cache.
+        if let lib = libraryFile(for: track.videoId) { return lib }
         let dir = cacheDirectory()
         // The relay serves FLAC (Opus source in a lossless wrap) when
         // it can, AAC m4a otherwise; accept either cache entry. FLAC
@@ -386,5 +393,75 @@ final class DirectPlayer: ObservableObject {
         let result = await task.value
         inflight[track.videoId] = nil
         return result
+    }
+
+    // MARK: - Saved library (persistent downloads)
+
+    /// Tracks the user explicitly saved. Unlike the playback cache
+    /// (Caches/, which iOS may purge at any time), the library lives
+    /// in Documents/, survives, and plays fully offline — the direct
+    /// route already moves whole files, so "download" is just a
+    /// promise not to throw the file away (added 2026-11-30 at the
+    /// user's suggestion).
+    @Published private(set) var savedTracks: [DirectTrack] = []
+
+    private func libraryDirectory() -> URL {
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("direct-library", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private var libraryIndexURL: URL {
+        libraryDirectory().appendingPathComponent("index.json")
+    }
+
+    private func loadLibrary() {
+        guard let data = try? Data(contentsOf: libraryIndexURL),
+              let tracks = try? JSONDecoder().decode([DirectTrack].self, from: data)
+        else { return }
+        savedTracks = tracks
+    }
+
+    private func persistLibrary() {
+        if let data = try? JSONEncoder().encode(savedTracks) {
+            try? data.write(to: libraryIndexURL, options: .atomic)
+        }
+    }
+
+    func isSaved(_ track: DirectTrack) -> Bool {
+        savedTracks.contains { $0.videoId == track.videoId }
+    }
+
+    private func libraryFile(for videoId: String) -> URL? {
+        for ext in ["flac", "m4a"] {
+            let p = libraryDirectory().appendingPathComponent(videoId + "." + ext)
+            if FileManager.default.fileExists(atPath: p.path) { return p }
+        }
+        return nil
+    }
+
+    /// Save a track into the persistent library, downloading it
+    /// first if it is not on the phone yet.
+    func saveToLibrary(_ track: DirectTrack) async {
+        guard !isSaved(track) else { return }
+        guard let src = await localFile(for: track) else { return }
+        let dest = libraryDirectory().appendingPathComponent(src.lastPathComponent)
+        if src.path != dest.path {
+            try? FileManager.default.removeItem(at: dest)
+            try? FileManager.default.copyItem(at: src, to: dest)
+        }
+        // Never record an entry whose file is not actually there.
+        guard FileManager.default.fileExists(atPath: dest.path) else { return }
+        savedTracks.append(track)
+        persistLibrary()
+    }
+
+    func removeFromLibrary(_ track: DirectTrack) {
+        if let f = libraryFile(for: track.videoId) {
+            try? FileManager.default.removeItem(at: f)
+        }
+        savedTracks.removeAll { $0.videoId == track.videoId }
+        persistLibrary()
     }
 }

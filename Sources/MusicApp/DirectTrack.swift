@@ -2,7 +2,7 @@ import Foundation
 
 /// A track the direct (non-MA) playback route can play: everything the
 /// player needs is the YouTube video id plus display metadata.
-struct DirectTrack: Identifiable, Sendable, Equatable {
+struct DirectTrack: Identifiable, Sendable, Equatable, Codable {
     let videoId: String
     let title: String
     let artist: String

@@ -4,6 +4,13 @@ struct NowPlayingView: View {
     @EnvironmentObject var state: AppState
     @State private var showQueue = false
 
+    /// Direct route only: is the playing track already in the
+    /// persistent saved library?
+    private var currentSaved: Bool {
+        guard let t = state.direct.currentTrack else { return false }
+        return state.direct.isSaved(t)
+    }
+
     // 案A「ジャケットが主役」を配置から作り直した版（2026-11-23）。
     // 旧版は色と背景だけの変更で、要素の縦積み配置は従来どおりだった。
     // 今回は画面を「舞台（ジャケット＋曲名）」と「下部の操作デッキ」に分け、
@@ -114,6 +121,21 @@ struct NowPlayingView: View {
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.7))
                         }
+                    }
+                }
+                if state.directMode {
+                    Button {
+                        Task {
+                            guard let t = state.direct.currentTrack else { return }
+                            if state.direct.isSaved(t) {
+                                state.direct.removeFromLibrary(t)
+                            } else {
+                                await state.direct.saveToLibrary(t)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: currentSaved ? "arrow.down.circle.fill" : "arrow.down.circle")
+                            .foregroundStyle(currentSaved ? accentOn : .white.opacity(0.75))
                     }
                 }
                 Spacer()

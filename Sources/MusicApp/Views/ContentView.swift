@@ -14,6 +14,9 @@ struct ContentView: View {
             PlaylistsView()
                 .tabItem { Label("プレイリスト", systemImage: "music.note.list") }
                 .tag(2)
+            LibraryView()
+                .tabItem { Label("保存済み", systemImage: "arrow.down.circle") }
+                .tag(4)
             SettingsView()
                 .tabItem { Label("設定", systemImage: "gearshape") }
                 .tag(3)
