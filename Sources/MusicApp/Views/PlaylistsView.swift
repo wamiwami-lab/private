@@ -95,6 +95,18 @@ struct PlaylistTracksView: View {
     let playlist: MAPlaylist
     @State private var tracks: [MATrack] = []
     @State private var loading = true
+    @State private var confirmBulkSave = false
+
+    /// Tracks of this playlist that the direct route can fetch
+    /// (YouTube-backed). Others are silently out of scope for
+    /// offline saving.
+    private var directTracks: [DirectTrack] {
+        tracks.compactMap { DirectTrack($0) }
+    }
+
+    private var unsavedCount: Int {
+        directTracks.filter { !state.direct.isSaved($0) }.count
+    }
 
     var body: some View {
         ZStack {
@@ -123,6 +135,9 @@ struct PlaylistTracksView: View {
                     .tint(appAccentDeep)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
+                    if state.directMode {
+                        bulkSaveSection
+                    }
                 }
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                     FlashRow {
@@ -185,6 +200,74 @@ struct PlaylistTracksView: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    // プレイリスト全曲保存（直接再生モードのみ）。1曲ずつ中継経由で
+    // 取得して保存済みライブラリへ入れる。進捗と中止はここに出す。
+    @ViewBuilder
+    private var bulkSaveSection: some View {
+        if let bulk = state.direct.bulkSave {
+            VStack(alignment: .leading, spacing: 8) {
+                if bulk.isRunning {
+                    Text("保存中… \(bulk.done + bulk.failed)/\(bulk.total) 曲")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    if !bulk.currentTitle.isEmpty {
+                        Text(bulk.currentTitle)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.65))
+                            .lineLimit(1)
+                    }
+                    ProgressView(value: Double(bulk.done + bulk.failed),
+                                 total: Double(max(bulk.total, 1)))
+                        .tint(appAccentDeep)
+                    Button("中止", role: .destructive) { state.direct.cancelBulkSave() }
+                        .font(.subheadline)
+                } else {
+                    Text(bulk.wasCancelled
+                         ? "中止しました（\(bulk.done) 曲を保存済み）"
+                         : "保存が終わりました（\(bulk.done) 曲\(bulk.failed > 0 ? "、\(bulk.failed) 曲は失敗" : "")）")
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                    Button("閉じる") { state.direct.dismissBulkSave() }
+                        .font(.subheadline)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+        } else if unsavedCount > 0 {
+            Button {
+                confirmBulkSave = true
+            } label: {
+                HStack {
+                    Spacer()
+                    Image(systemName: "arrow.down.circle")
+                    Text("全曲を保存（あと \(unsavedCount) 曲）").bold()
+                    Spacer()
+                }
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.bordered)
+            .tint(appAccentDeep)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 6)
+            .confirmationDialog("全曲を保存しますか？", isPresented: $confirmBulkSave, titleVisibility: .visible) {
+                Button("保存する（\(unsavedCount) 曲）") {
+                    state.direct.startBulkSave(directTracks)
+                }
+                Button("やめる", role: .cancel) {}
+            } message: {
+                Text("1曲ずつ中継サーバー経由で取得します。FLAC形式で1曲約15〜35MB、合計で数GBになることがあります。終わるまでアプリを開いたままにしてください。")
+            }
+        } else if !directTracks.isEmpty {
+            Text("全曲保存済み")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.65))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+        }
+    }
+
 
     private func load() async {
         loading = true

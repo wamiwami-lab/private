@@ -464,4 +464,58 @@ final class DirectPlayer: ObservableObject {
         savedTracks.removeAll { $0.videoId == track.videoId }
         persistLibrary()
     }
+
+    // MARK: - Bulk save (whole playlist)
+
+    /// Progress of a "save the whole playlist" run. Sequential by
+    /// design: the relay downloads/transcodes one track at a time,
+    /// and each phone-side fetch is a full file.
+    struct BulkSaveState {
+        var total: Int
+        var done: Int = 0
+        var failed: Int = 0
+        var currentTitle: String = ""
+        var isRunning: Bool = true
+        var wasCancelled: Bool = false
+    }
+
+    @Published private(set) var bulkSave: BulkSaveState?
+    private var bulkSaveTask: Task<Void, Never>?
+
+    func startBulkSave(_ tracks: [DirectTrack]) {
+        guard bulkSave?.isRunning != true else { return }
+        // Dedupe by videoId, keep order; already-saved tracks count
+        // as done without any network work.
+        var seen = Set<String>()
+        let unique = tracks.filter { seen.insert($0.videoId).inserted }
+        bulkSave = BulkSaveState(total: unique.count)
+        bulkSaveTask = Task { [weak self] in
+            guard let self else { return }
+            for track in unique {
+                if Task.isCancelled { break }
+                if self.isSaved(track) {
+                    self.bulkSave?.done += 1
+                    continue
+                }
+                self.bulkSave?.currentTitle = track.title
+                await self.saveToLibrary(track)
+                if self.isSaved(track) {
+                    self.bulkSave?.done += 1
+                } else {
+                    self.bulkSave?.failed += 1
+                }
+            }
+            self.bulkSave?.currentTitle = ""
+            self.bulkSave?.wasCancelled = Task.isCancelled
+            self.bulkSave?.isRunning = false
+        }
+    }
+
+    func cancelBulkSave() {
+        bulkSaveTask?.cancel()
+    }
+
+    func dismissBulkSave() {
+        if bulkSave?.isRunning != true { bulkSave = nil }
+    }
 }
