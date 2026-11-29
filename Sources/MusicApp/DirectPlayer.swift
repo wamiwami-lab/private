@@ -40,8 +40,13 @@ final class DirectPlayer: ObservableObject {
 
     private var currentFile: AVAudioFile?
     private var segmentStartFrame: AVAudioFramePosition = 0
-    private var playOrder: [Int] = []
-    private var orderPos: Int = 0
+    /// The effective play order (queue indices). Identity order when
+    /// shuffle is off; rebuilt by play() / toggleShuffle(). Published
+    /// so the queue view can show the REAL upcoming order — with a
+    /// plain private var the queue screen kept showing the original
+    /// list order and shuffle looked like a no-op (2026-11-29).
+    @Published private(set) var playOrder: [Int] = []
+    @Published private(set) var orderPos: Int = 0
     private var generation = 0
     private var progressTask: Task<Void, Never>?
     private var inflight: [String: Task<URL?, Never>] = [:]

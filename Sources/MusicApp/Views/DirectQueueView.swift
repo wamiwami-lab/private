@@ -1,7 +1,10 @@
 import SwiftUI
 
-/// Queue view for the direct route: a plain list of the DirectPlayer
-/// queue. Tapping a row jumps playback to that track. (No reorder or
+/// Queue view for the direct route: lists the EFFECTIVE play order
+/// (DirectPlayer.playOrder), not the raw queue order — with shuffle
+/// on, the upcoming tracks appear in the shuffled sequence they will
+/// actually play in. Already-played tracks sit in their own section
+/// below. Tapping a row jumps playback to that track. (No reorder or
 /// delete in v1 — the queue is rebuilt by starting a new list.)
 struct DirectQueueView: View {
     @EnvironmentObject var state: AppState
@@ -11,22 +14,41 @@ struct DirectQueueView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    ForEach(Array(player.queue.enumerated()), id: \.element.id) { idx, track in
-                        DirectQueueRow(track: track, isCurrent: idx == player.currentIndex)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                Task { await player.playAt(queueIndex: idx) }
+                if player.playOrder.isEmpty {
+                    Section {
+                        ForEach(Array(player.queue.indices), id: \.self) { qi in
+                            row(queueIndex: qi)
+                        }
+                    }
+                } else {
+                    Section("この後の順番") {
+                        ForEach(Array(player.playOrder.dropFirst(player.orderPos)), id: \.self) { qi in
+                            row(queueIndex: qi)
+                        }
+                    }
+                    if player.orderPos > 0 {
+                        Section("再生済み") {
+                            ForEach(Array(player.playOrder.prefix(player.orderPos)), id: \.self) { qi in
+                                row(queueIndex: qi)
                             }
+                        }
                     }
                 }
-                .listRowBackground(Color.white.opacity(0.06))
             }
             .scrollContentBackground(.hidden)
             .background { AppBackground() }
             .navigationTitle("キュー（直接再生）")
             .toolbarColorScheme(.dark, for: .navigationBar)
         }
+    }
+
+    private func row(queueIndex qi: Int) -> some View {
+        DirectQueueRow(track: player.queue[qi], isCurrent: qi == player.currentIndex)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                Task { await player.playAt(queueIndex: qi) }
+            }
+            .listRowBackground(Color.white.opacity(0.06))
     }
 }
 
