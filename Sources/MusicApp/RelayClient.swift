@@ -1,14 +1,19 @@
 import Foundation
+import os
 
 /// Client for the K70 music relay (~/server/relay on K70, port 55225).
 /// The relay resolves YouTube audio with yt-dlp and serves it as a plain
 /// file; search runs on ytmusicapi without account auth. The relay lives
 /// on the same host as Music Assistant, so it reuses the host setting.
 final class RelayClient: Sendable {
-    private(set) var baseURL = ""
+    /// Lock-guarded so the class can stay Sendable under Swift 6
+    /// (a plain mutable stored property is rejected).
+    private let storage = OSAllocatedUnfairLock(initialState: "")
+
+    var baseURL: String { storage.withLock { $0 } }
 
     func configure(host: String) {
-        baseURL = "http://\(host):55225"
+        storage.withLock { $0 = "http://\(host):55225" }
     }
 
     var isConfigured: Bool { !baseURL.isEmpty }
