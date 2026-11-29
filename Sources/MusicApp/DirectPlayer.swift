@@ -24,6 +24,19 @@ final class DirectPlayer: ObservableObject {
     @Published var eqBypass = false {
         didSet { eq.bypass = eqBypass }
     }
+
+    /// Extra output trim for the direct route (dB), on top of the
+    /// preset's -11 dB. The direct route sounded quieter than the
+    /// MA route to the user (2026-11-30), and at lower loudness the
+    /// bass feels thinner first, so the level is adjustable here
+    /// instead of baked in. Range -6...+6, persisted.
+    private static let gainTrimKey = "musicapp.directGainTrim"
+    @Published var gainTrimDb: Double = UserDefaults.standard.double(forKey: DirectPlayer.gainTrimKey) {
+        didSet {
+            UserDefaults.standard.set(gainTrimDb, forKey: Self.gainTrimKey)
+            eq.globalGain = Float(EQPreset.outputGainIPhone + gainTrimDb)
+        }
+    }
     @Published private(set) var statusText = "直接再生: 待機中"
 
     /// Set by AppState; the relay client knows the server address.
@@ -75,7 +88,7 @@ final class DirectPlayer: ObservableObject {
             p.bandwidth = Float(Self.bandwidthOctaves(q: band.3))
             p.bypass = false
         }
-        eq.globalGain = Float(EQPreset.outputGainIPhone)
+        eq.globalGain = Float(EQPreset.outputGainIPhone + gainTrimDb)
         eq.bypass = eqBypass
         engine.attach(playerNode)
         engine.attach(eq)

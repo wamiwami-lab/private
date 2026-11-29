@@ -48,7 +48,13 @@ struct SettingsView: View {
                             get: { state.direct.eqBypass },
                             set: { state.direct.eqBypass = $0 }
                         ))
-                        Text("直接再生では『perfect』プリセット（出力 -11dB）が常時かかっています。バイパスで素の音と聴き比べできます。")
+                        Stepper(value: Binding(
+                            get: { state.direct.gainTrimDb },
+                            set: { state.direct.gainTrimDb = $0 }
+                        ), in: -6...6, step: 1) {
+                            Text("音量の底上げ（\(state.direct.gainTrimDb >= 0 ? "+" : "")\(Int(state.direct.gainTrimDb)) dB）")
+                        }
+                        Text("直接再生では『perfect』プリセット（出力 -11dB）が常時かかっています。バイパスで素の音と聴き比べできます。音量の底上げは、MA経由より小さく感じる場合の調整用です。上げすぎると大きな音の曲で音が割れることがあります。")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
                         Button("EQプリセット『perfect』を適用（出力 -11dB）") {
