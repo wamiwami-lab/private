@@ -359,14 +359,22 @@ final class DirectPlayer: ObservableObject {
     }
 
     private func localFile(for track: DirectTrack) async -> URL? {
-        let dest = cacheDirectory().appendingPathComponent(track.videoId + ".m4a")
-        if FileManager.default.fileExists(atPath: dest.path) { return dest }
+        let dir = cacheDirectory()
+        // The relay serves FLAC (Opus source in a lossless wrap) when
+        // it can, AAC m4a otherwise; accept either cache entry. FLAC
+        // is checked first so an upgraded copy wins over a stale m4a.
+        for ext in ["flac", "m4a"] {
+            let p = dir.appendingPathComponent(track.videoId + "." + ext)
+            if FileManager.default.fileExists(atPath: p.path) { return p }
+        }
         if let task = inflight[track.videoId] { return await task.value }
         guard let url = relay?.trackURL(videoId: track.videoId) else { return nil }
         let task = Task { () -> URL? in
             do {
                 let (tmp, resp) = try await URLSession.shared.download(from: url)
                 guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+                let ext = (resp.mimeType?.contains("flac") ?? false) ? "flac" : "m4a"
+                let dest = dir.appendingPathComponent(track.videoId + "." + ext)
                 try? FileManager.default.removeItem(at: dest)
                 try FileManager.default.moveItem(at: tmp, to: dest)
                 return dest

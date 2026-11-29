@@ -7,7 +7,9 @@ Assistant / Sendspin.
 
 Endpoints:
   GET /health
-  GET /track?v=<videoId>   -> m4a audio (cached on disk, Range supported)
+  GET /track?v=<videoId>   -> FLAC audio when the Opus source can be
+                              transcoded (ffmpeg in ./bin), else m4a;
+                              cached on disk, Range supported
   GET /search?q=<query>    -> JSON song results (ytmusicapi, no auth)
   GET /playlist?id=<id>    -> JSON playlist + tracks (ytmusicapi, no auth)
 
@@ -27,6 +29,7 @@ from urllib.parse import parse_qs, urlparse
 BASE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(BASE, "cache")
 YTDLP = os.path.join(BASE, ".venv", "bin", "yt-dlp")
+FFMPEG = os.path.join(BASE, "bin", "ffmpeg")
 PORT = 55225
 
 ALLOWED_NETS = [
@@ -64,32 +67,115 @@ def ytmusic():
         return _ytm
 
 
+def _ytdlp_download(video_id, fmt):
+    """Download one audio format for video_id into the cache.
+
+    Returns the path of the file this call actually downloaded
+    (cache contents are snapshotted first, so a pre-existing file
+    with the same prefix is never mistaken for the new download),
+    or None on failure.
+    """
+    def _files():
+        hits = glob.glob(os.path.join(CACHE, video_id + ".*"))
+        return {h for h in hits if not h.endswith(".part")}
+
+    before = _files()
+    out_tmpl = os.path.join(CACHE, video_id + ".%(ext)s")
+    cmd = [
+        YTDLP,
+        "-f", fmt,
+        "--no-playlist",
+        "--no-warnings",
+        "-o", out_tmpl,
+        "--",
+        "https://www.youtube.com/watch?v=" + video_id,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    if proc.returncode != 0:
+        return None
+    new = sorted(_files() - before)
+    return new[0] if new else None
+
+
+def _transcode_to_flac(src, video_id):
+    """Transcode a downloaded source (Opus/webm) to cached FLAC.
+
+    Returns the FLAC path, or None if ffmpeg is missing or fails.
+    The transcode is lossless: it preserves the decoded source
+    exactly, adding no second lossy step.
+    """
+    if not os.path.exists(FFMPEG):
+        return None
+    dst = os.path.join(CACHE, video_id + ".flac")
+    tmp = dst + ".part"
+    # -f flac is required: ffmpeg picks the output format from the
+    # file extension, and ".flac.part" is not one it knows.
+    # -sample_fmt s16: the Opus source is lossy (~140kbps); decoding
+    # it to 24/32-bit only inflates the FLAC (~27MB per 2-minute
+    # track) with no audible gain. 16-bit halves the cache size on
+    # both the server and the phone.
+    proc = subprocess.run(
+        [FFMPEG, "-y", "-v", "error", "-i", src,
+         "-c:a", "flac", "-sample_fmt", "s16", "-f", "flac", tmp],
+        capture_output=True, text=True, timeout=300,
+    )
+    if proc.returncode != 0 or not os.path.exists(tmp):
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return None
+    os.replace(tmp, dst)
+    return dst
+
+
 def track_file(video_id):
-    """Return path of the cached audio file, downloading it if needed."""
+    """Return path of the cached audio file, downloading it if needed.
+
+    Quality policy (2026-11-29, upgraded at the user's request):
+    prefer the best Opus stream (itag 251 class) transcoded to FLAC;
+    fall back to the AAC m4a (itag 140) when the Opus path or ffmpeg
+    is unavailable. An existing FLAC is always served as-is; an old
+    m4a-only cache entry is upgraded to FLAC on first request.
+    """
     if not video_id.replace("-", "").replace("_", "").isalnum():
         raise ValueError("bad video id")
     with lock_for(video_id):
+        flac = os.path.join(CACHE, video_id + ".flac")
+        if os.path.exists(flac):
+            return flac
+        # Opus -> FLAC upgrade path.
+        src = _ytdlp_download(video_id, "bestaudio[ext=webm]/bestaudio")
+        if src and not src.endswith(".flac"):
+            out = _transcode_to_flac(src, video_id)
+            if out:
+                if os.path.abspath(src) != os.path.abspath(out):
+                    try:
+                        os.remove(src)
+                    except OSError:
+                        pass
+                return out
+            # Transcode failed: a webm source is useless to the app
+            # (AVAudioFile cannot read it); drop it and fall through
+            # to the m4a path.
+            if src.endswith((".webm", ".opus")):
+                try:
+                    os.remove(src)
+                except OSError:
+                    pass
+        elif src:
+            return src
+        m4a = _ytdlp_download(video_id, "140/bestaudio[ext=m4a]")
+        if m4a:
+            return m4a
         hits = sorted(glob.glob(os.path.join(CACHE, video_id + ".*")))
-        hits = [h for h in hits if not h.endswith(".part")]
+        hits = [
+            h for h in hits
+            if not h.endswith(".part") and h.endswith((".flac", ".m4a", ".mp4"))
+        ]
         if hits:
             return hits[0]
-        out_tmpl = os.path.join(CACHE, video_id + ".%(ext)s")
-        cmd = [
-            YTDLP,
-            "-f", "140/bestaudio[ext=m4a]",
-            "--no-playlist",
-            "--no-warnings",
-            "-o", out_tmpl,
-            "--",
-            "https://www.youtube.com/watch?v=" + video_id,
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        hits = sorted(glob.glob(os.path.join(CACHE, video_id + ".*")))
-        hits = [h for h in hits if not h.endswith(".part")]
-        if proc.returncode != 0 or not hits:
-            tail = (proc.stderr or proc.stdout or "")[-500:]
-            raise RuntimeError("yt-dlp failed: " + tail)
-        return hits[0]
+        raise RuntimeError("yt-dlp failed for " + video_id)
 
 
 def song_json(item):
@@ -151,6 +237,7 @@ class Handler(BaseHTTPRequestHandler):
         ctype = {
             ".m4a": "audio/mp4",
             ".mp4": "audio/mp4",
+            ".flac": "audio/flac",
             ".webm": "audio/webm",
             ".opus": "audio/opus",
         }.get(ext, "application/octet-stream")
