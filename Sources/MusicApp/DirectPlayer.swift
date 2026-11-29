@@ -89,8 +89,12 @@ final class DirectPlayer: ObservableObject {
             object: AVAudioSession.sharedInstance(),
             queue: .main
         ) { [weak self] note in
-            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            // Extract the Sendable payload here (this closure runs on
+            // the main queue); NSNotification itself is not Sendable
+            // and must not be sent into the MainActor task (Swift 6).
+            guard let typeRaw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+            let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             Task { @MainActor in
                 guard let self else { return }
                 switch type {
@@ -101,7 +105,6 @@ final class DirectPlayer: ObservableObject {
                         self.isPlaying = false
                     }
                 case .ended:
-                    let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                     if self.wasPlayingBeforeInterruption,
                        AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) {
                         self.wasPlayingBeforeInterruption = false
