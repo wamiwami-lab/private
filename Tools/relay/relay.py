@@ -30,6 +30,8 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(BASE, "cache")
 YTDLP = os.path.join(BASE, ".venv", "bin", "yt-dlp")
 FFMPEG = os.path.join(BASE, "bin", "ffmpeg")
+DENO = os.path.join(BASE, "bin", "deno")
+COOKIES = os.path.join(BASE, "cookies.txt")
 PORT = 55225
 
 ALLOWED_NETS = [
@@ -67,25 +69,50 @@ def ytmusic():
         return _ytm
 
 
-def _ytdlp_download(video_id, fmt):
+def _cookies_args():
+    """yt-dlp args for the user's YouTube Music Premium login.
+
+    The cookies file is optional: without it the relay works for
+    regular tracks; with it, Premium-only tracks open up and the
+    256kbps AAC (itag 141) becomes available. Added 2026-11-30 at
+    the user's decision after Premium-only tracks failed.
+    """
+    return ["--cookies", COOKIES] if os.path.exists(COOKIES) else []
+
+
+def _jsruntime_args():
+    """yt-dlp needs a JS runtime to solve YouTube's EJS challenges
+    once cookies are used (authenticated clients); without one the
+    format list comes back empty. deno is the supported runtime;
+    the yt-dlp-ejs solver package is installed in the venv.
+    """
+    return ["--js-runtimes", "deno:" + DENO] if os.path.exists(DENO) else []
+
+
+def _ytdlp_download(video_id, fmt, stem=None):
     """Download one audio format for video_id into the cache.
 
     Returns the path of the file this call actually downloaded
     (cache contents are snapshotted first, so a pre-existing file
     with the same prefix is never mistaken for the new download),
-    or None on failure.
+    or None on failure. `stem` overrides the output file stem
+    (default: the video id) so parallel quality variants do not
+    collide.
     """
+    stem = stem or video_id
+
     def _files():
-        hits = glob.glob(os.path.join(CACHE, video_id + ".*"))
+        hits = glob.glob(os.path.join(CACHE, stem + ".*"))
         return {h for h in hits if not h.endswith(".part")}
 
     before = _files()
-    out_tmpl = os.path.join(CACHE, video_id + ".%(ext)s")
+    out_tmpl = os.path.join(CACHE, stem + ".%(ext)s")
     cmd = [
         YTDLP,
         "-f", fmt,
         "--no-playlist",
         "--no-warnings",
+    ] + _cookies_args() + _jsruntime_args() + [
         "-o", out_tmpl,
         "--",
         "https://www.youtube.com/watch?v=" + video_id,
@@ -132,11 +159,17 @@ def _transcode_to_flac(src, video_id):
 def track_file(video_id):
     """Return path of the cached audio file, downloading it if needed.
 
-    Quality policy (2026-11-29, upgraded at the user's request):
-    prefer the best Opus stream (itag 251 class) transcoded to FLAC;
-    fall back to the AAC m4a (itag 140) when the Opus path or ffmpeg
-    is unavailable. An existing FLAC is always served as-is; an old
-    m4a-only cache entry is upgraded to FLAC on first request.
+    Quality / availability policy (2026-11-30):
+      1. A cached FLAC (Opus source, lossless wrap) is served as-is.
+      2. With Premium cookies present, itag 141 (AAC 256kbps — the
+         best YouTube Music offers, and the key that opens
+         Premium-only tracks) is tried once per track; success is
+         remembered with a ".hq" marker, failure with ".nohq"
+         (retried automatically when cookies.txt is refreshed,
+         i.e. newer than the marker).
+      3. A cached m4a is served as-is.
+      4. Best Opus (webm) transcoded to FLAC via ffmpeg.
+      5. AAC itag 140 m4a.
     """
     if not video_id.replace("-", "").replace("_", "").isalnum():
         raise ValueError("bad video id")
@@ -144,30 +177,47 @@ def track_file(video_id):
         flac = os.path.join(CACHE, video_id + ".flac")
         if os.path.exists(flac):
             return flac
-        # Opus -> FLAC upgrade path.
-        src = _ytdlp_download(video_id, "bestaudio[ext=webm]/bestaudio")
-        if src and not src.endswith(".flac"):
+        m4a = os.path.join(CACHE, video_id + ".m4a")
+        hq_marker = os.path.join(CACHE, video_id + ".hq")
+        nohq_marker = os.path.join(CACHE, video_id + ".nohq")
+        if os.path.exists(COOKIES) and not os.path.exists(hq_marker):
+            retry = True
+            if os.path.exists(nohq_marker):
+                try:
+                    retry = os.path.getmtime(COOKIES) > os.path.getmtime(nohq_marker)
+                except OSError:
+                    retry = True
+            if retry:
+                got = _ytdlp_download(video_id, "141", stem=video_id + ".hq")
+                if got and got.endswith(".m4a"):
+                    os.replace(got, m4a)
+                    open(hq_marker, "w").close()
+                    return m4a
+                if got:
+                    return got
+                open(nohq_marker, "w").close()
+        if os.path.exists(m4a):
+            return m4a
+        # Opus -> FLAC path.
+        src = _ytdlp_download(video_id, "bestaudio[ext=webm]")
+        if src:
             out = _transcode_to_flac(src, video_id)
             if out:
-                if os.path.abspath(src) != os.path.abspath(out):
-                    try:
-                        os.remove(src)
-                    except OSError:
-                        pass
-                return out
-            # Transcode failed: a webm source is useless to the app
-            # (AVAudioFile cannot read it); drop it and fall through
-            # to the m4a path.
-            if src.endswith((".webm", ".opus")):
                 try:
                     os.remove(src)
                 except OSError:
                     pass
-        elif src:
-            return src
-        m4a = _ytdlp_download(video_id, "140/bestaudio[ext=m4a]")
-        if m4a:
-            return m4a
+                return out
+            # Transcode failed: a webm source is useless to the app
+            # (AVAudioFile cannot read it); drop it and fall through
+            # to the m4a path.
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+        got = _ytdlp_download(video_id, "140/bestaudio[ext=m4a]")
+        if got:
+            return got
         hits = sorted(glob.glob(os.path.join(CACHE, video_id + ".*")))
         hits = [
             h for h in hits
