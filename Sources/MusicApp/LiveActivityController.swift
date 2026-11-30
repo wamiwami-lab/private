@@ -11,6 +11,15 @@ import Foundation
 /// shows a flat line and the next poll fills them in.
 @MainActor
 final class LiveActivityController {
+    /// Live Activity is disabled (2026-11-30, user decision: revert).
+    /// On the direct route the system Now Playing owns the Dynamic
+    /// Island; when both were active, iOS split the island, demoted
+    /// this activity to its minimal view (no waveform), and the
+    /// sub-second TimelineView animation froze once the Live
+    /// Activity update budget ran out. The code stays in place,
+    /// dormant, in case the trade-off is ever revisited.
+    static let isEnabled = false
+
     /// Set by AppState (same instance the DirectPlayer uses).
     var relay: RelayClient?
 
@@ -26,6 +35,12 @@ final class LiveActivityController {
     private var lastPeaksCount = -1
 
     func sync(track: DirectTrack?, isPlaying: Bool, elapsed: Double, duration: Double) {
+        guard Self.isEnabled else {
+            // Disabled: make sure nothing from an earlier build is
+            // still on the island, then stay out of the way.
+            endAllActivities()
+            return
+        }
         guard let track else {
             end()
             return
@@ -95,6 +110,16 @@ final class LiveActivityController {
         guard let activity else { return }
         self.activity = nil
         Task { await activity.end(nil, dismissalPolicy: .immediate) }
+    }
+
+    /// Ends our activity plus any leftover from an earlier run or
+    /// build. Used while the feature is disabled so an activity
+    /// started by a previous build does not linger on the island.
+    private func endAllActivities() {
+        end()
+        for act in Activity<MusicActivityAttributes>.activities {
+            Task { await act.end(nil, dismissalPolicy: .immediate) }
+        }
     }
 
     private func remember(videoId: String, isPlaying: Bool, startedAt: Date, peaksCount: Int) {
