@@ -44,6 +44,36 @@ final class RelayClient: Sendable {
         URL(string: "\(baseURL)/track?v=\(videoId)")
     }
 
+    /// YouTube Music home shelves from the relay's /home. When the
+    /// relay's Premium cookies are valid these are the user's own
+    /// shelves (もう一度聴く etc.); otherwise generic ones. Throws on
+    /// transport errors — the caller hides the section silently.
+    func home() async throws -> [HomeShelf] {
+        guard let url = URL(string: baseURL + "/home") else { return [] }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let raw = try JSONSerialization.jsonObject(with: data)
+        let root = JSONValue.from(raw)
+        return (root["shelves"]?.array ?? []).compactMap { HomeShelf(relayJSON: $0) }
+    }
+
+    /// Tracks of a YouTube Music playlist or album via the relay
+    /// (for home-shelf playlist/album items, which MA does not know
+    /// about). The id is the item's browseId; the relay resolves
+    /// album browseIds (MPRE…) through get_album. The response shape
+    /// matches /search, so tracks decode as DirectTrack.
+    func playlist(id: String) async throws -> (title: String, tracks: [DirectTrack]) {
+        var comps = URLComponents(string: baseURL + "/playlist")
+        comps?.queryItems = [URLQueryItem(name: "id", value: id)]
+        guard let url = comps?.url else { return ("", []) }
+        let (data, _) = try await URLSession.shared.data(from: url)
+        let raw = try JSONSerialization.jsonObject(with: data)
+        let root = JSONValue.from(raw)
+        let tracks = (root["tracks"]?.array ?? []).compactMap { DirectTrack(relayJSON: $0) }
+        return (root["title"]?.string ?? "", tracks)
+    }
+
     /// Whole-track waveform peaks from the relay (240 values,
     /// 0...255), for the Live Activity's Dynamic Island waveform.
     /// The first call for an uncached track makes the relay download
@@ -64,4 +94,58 @@ final class RelayClient: Sendable {
         let peaks = raw.compactMap { ($0 as? NSNumber)?.intValue }
         return peaks.isEmpty ? nil : peaks
     }
+}
+
+/// One item on a YouTube Music home shelf (relay /home). Songs and
+/// videos carry a videoId and play on the direct route; playlists
+/// and albums carry a browseId and open a track list; anything else
+/// is display-only.
+struct HomeShelfItem: Identifiable, Sendable {
+    let videoId: String?
+    let browseId: String?
+    let title: String
+    let artist: String
+    let subtitle: String
+    let thumbnailURL: String?
+    let kind: String // song | video | playlist | album | other
+
+    var id: String { videoId ?? browseId ?? title }
+    var isPlayable: Bool { videoId != nil }
+    var isOpenable: Bool { browseId != nil && (kind == "playlist" || kind == "album") }
+
+    var directTrack: DirectTrack? {
+        guard let videoId else { return nil }
+        return DirectTrack(videoId: videoId, title: title, artist: artist,
+                           album: "", duration: 0, thumbnailURL: thumbnailURL)
+    }
+
+    init?(relayJSON v: JSONValue) {
+        guard let title = v["title"]?.string else { return nil }
+        self.title = title
+        self.videoId = v["videoId"]?.string
+        self.browseId = v["browseId"]?.string
+        self.artist = v["artist"]?.string ?? ""
+        self.subtitle = v["subtitle"]?.string ?? ""
+        self.thumbnailURL = v["thumbnail"]?.string
+        self.kind = v["kind"]?.string ?? "other"
+    }
+}
+
+/// One YouTube Music home shelf: a title plus its items, in order.
+struct HomeShelf: Identifiable, Sendable {
+    let title: String
+    let items: [HomeShelfItem]
+
+    var id: String { title }
+
+    init?(relayJSON v: JSONValue) {
+        guard let title = v["title"]?.string else { return nil }
+        self.title = title
+        self.items = (v["items"]?.array ?? []).compactMap { HomeShelfItem(relayJSON: $0) }
+        if items.isEmpty { return nil }
+    }
+
+    /// The shelf's playable items as a direct-route queue, in
+    /// shelf order.
+    var playableTracks: [DirectTrack] { items.compactMap { $0.directTrack } }
 }

@@ -3,30 +3,39 @@ import SwiftUI
 struct PlaylistsView: View {
     @EnvironmentObject var state: AppState
     @State private var playlists: [MAPlaylist] = []
+    @State private var shelves: [HomeShelf] = []
+    @State private var homeLoading = false
 
-    // 配置の作り直し（2026-11-23）：3列の小さなタイル＋名前の重ね書きをやめ、
-    // 2列の大きなタイルにし、名前はジャケットの下に独立して置く（カタログ型）。
-    private let columns = [
-        GridItem(.flexible(), spacing: 16),
-        GridItem(.flexible(), spacing: 16),
-    ]
-
+    // 表示の作り直し（2026-11-30、本人依頼）：プレイリスト一覧を
+    // YouTube Music と同じ「左に正方形サムネ＋タイトル＋サブタイトル」
+    // の行リストに変更（2列タイルは廃止）。あわせて同じタブの上部に
+    // YouTube Music ホームのおすすめ棚（中継 /home）を置く。
     var body: some View {
         NavigationStack {
             ZStack {
                 AppBackground()
                 ScrollView {
-                LazyVGrid(columns: columns, spacing: 22) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    shelvesSection
+                    if !shelves.isEmpty {
+                        Text("プレイリスト")
+                            .font(.title3.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 22)
+                            .padding(.bottom, 2)
+                    }
                     ForEach(playlists) { playlist in
                         NavigationLink {
                             PlaylistTracksView(playlist: playlist)
                         } label: {
-                            PlaylistTile(playlist: playlist)
+                            PlaylistRow(playlist: playlist)
                         }
                         .buttonStyle(.plain)
+                        Divider().padding(.leading, 88)
                     }
                 }
-                .padding(16)
+                .padding(.vertical, 6)
                 }
             }
             .navigationTitle("プレイリスト")
@@ -36,7 +45,26 @@ struct PlaylistsView: View {
         }
     }
 
+    // おすすめ棚の置き場。読み込み中はこの場所だけに小さく
+    // インジケータを出し、失敗・空なら棚ごと出さない
+    // （プレイリスト一覧は従来どおり動く）。
+    @ViewBuilder
+    private var shelvesSection: some View {
+        if homeLoading && shelves.isEmpty {
+            HStack {
+                Spacer()
+                ProgressView().tint(.white)
+                Spacer()
+            }
+            .padding(.vertical, 14)
+        }
+        ForEach(Array(shelves.enumerated()), id: \.offset) { _, shelf in
+            HomeShelfRow(shelf: shelf)
+        }
+    }
+
     private func load() async {
+        async let homeFetch: Void = loadHome()
         let fetched = (try? await state.ma.playlists()) ?? []
         // Most recently played first (timestamps recorded when a playlist
         // is started from this app); never-played ones keep MA's order.
@@ -48,45 +76,305 @@ struct PlaylistsView: View {
                 return ta != tb ? ta > tb : a.offset < b.offset
             }
             .map { $0.element }
+        await homeFetch
+    }
+
+    private func loadHome() async {
+        // The relay is only configured during the direct route's
+        // connect; point it at the same host so the shelves also
+        // load on the MA route (their playback still goes direct).
+        if !state.relay.isConfigured, !state.host.isEmpty {
+            state.relay.configure(host: state.host)
+        }
+        guard state.relay.isConfigured else { return }
+        homeLoading = true
+        defer { homeLoading = false }
+        if let fetched = try? await state.relay.home() {
+            shelves = fetched
+        }
     }
 }
 
-/// One catalog-style entry: a large square artwork with the playlist
-/// name set below it (not overlaid), so the artwork stays clean and the
-/// name reads at full contrast.
-struct PlaylistTile: View {
+/// One playlist row in YouTube Music's library layout: a square
+/// thumbnail on the left, the name, and a subtitle line under it.
+struct PlaylistRow: View {
     let playlist: MAPlaylist
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Color.white.opacity(0.10)
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    if let s = playlist.imageURL, let url = URL(string: s) {
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let img): img.resizable().scaledToFill()
-                            default: placeholderIcon
-                            }
+        HStack(spacing: 14) {
+            Group {
+                if let s = playlist.imageURL, let url = URL(string: s) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default: placeholderIcon
                         }
-                    } else {
-                        placeholderIcon
                     }
+                } else {
+                    placeholderIcon
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            Text(playlist.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: 56, height: 56)
+            .background(Color.white.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(playlist.name)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+            Spacer()
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 
     private var placeholderIcon: some View {
         Image(systemName: "music.note.list")
-            .font(.largeTitle)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// MA's library listing carries no owner or track count, so the
+    /// subtitle names the source the playlist comes from — the part
+    /// of YouTube Music's "owner • N tracks" line we actually know.
+    private var subtitle: String {
+        let domain = (playlist.providerInstance ?? "")
+            .split(separator: "-").first.map(String.init) ?? ""
+        switch domain {
+        case "ytmusic": return "YouTube Music"
+        case "builtin": return "Music Assistant"
+        case "": return "プレイリスト"
+        default: return domain
+        }
+    }
+}
+
+/// One YouTube Music home shelf inside the playlists tab: a section
+/// title and a horizontally scrolling row of cards, as on the YTM
+/// home tab. Colors stay the app's dark/amber identity; only the
+/// structure follows YTM.
+struct HomeShelfRow: View {
+    @EnvironmentObject var state: AppState
+    let shelf: HomeShelf
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(shelf.title)
+                .font(.title3.bold())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
+                        shelfCard(item)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .padding(.top, 14)
+    }
+
+    @ViewBuilder
+    private func shelfCard(_ item: HomeShelfItem) -> some View {
+        if item.isPlayable {
+            Button {
+                play(item)
+            } label: {
+                HomeShelfCard(item: item)
+            }
+            .buttonStyle(PressHighlightButtonStyle())
+        } else if item.isOpenable, let browseId = item.browseId {
+            NavigationLink {
+                RelayPlaylistView(title: item.title, browseId: browseId,
+                                  thumbnailURL: item.thumbnailURL)
+            } label: {
+                HomeShelfCard(item: item)
+            }
+            .buttonStyle(.plain)
+        } else {
+            HomeShelfCard(item: item)
+        }
+    }
+
+    /// Play the tapped song/video with the shelf's playable items
+    /// as the queue, starting at the tapped one. Shelf items only
+    /// exist as YouTube video ids, so they always go through the
+    /// direct route (the same entry point relay search results
+    /// use); on the MA route, stop MA playback first so the two
+    /// routes never sound at once.
+    private func play(_ item: HomeShelfItem) {
+        let tracks = shelf.playableTracks
+        guard let track = item.directTrack,
+              let index = tracks.firstIndex(of: track) else { return }
+        Task {
+            if !state.directMode { await state.stop() }
+            await state.playDirectList(tracks, index: index)
+        }
+    }
+}
+
+struct HomeShelfCard: View {
+    let item: HomeShelfItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Group {
+                if let s = item.thumbnailURL, let url = URL(string: s) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default: placeholderIcon
+                        }
+                    }
+                } else {
+                    placeholderIcon
+                }
+            }
+            .frame(width: 140, height: 140)
+            .background(Color.white.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            Text(item.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .frame(width: 140, alignment: .leading)
+            if !item.subtitle.isEmpty {
+                Text(item.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+                    .frame(width: 140, alignment: .leading)
+            }
+        }
+    }
+
+    private var placeholderIcon: some View {
+        Image(systemName: item.isOpenable ? "music.note.list" : "music.note")
+            .font(.title)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Track list for a YouTube Music playlist/album that came from a
+/// home shelf. MA does not know these, so the tracks come from the
+/// relay (/playlist, which also resolves album browseIds) and play
+/// on the direct route, like relay search results.
+struct RelayPlaylistView: View {
+    @EnvironmentObject var state: AppState
+    let title: String
+    let browseId: String
+    let thumbnailURL: String?
+    @State private var tracks: [DirectTrack] = []
+    @State private var loading = true
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView {
+            LazyVStack(spacing: 0) {
+                if loading {
+                    ProgressView("読み込み中…")
+                        .tint(.white)
+                        .padding()
+                }
+                if !tracks.isEmpty {
+                    header
+                    Button {
+                        playFrom(0, shuffled: true)
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Image(systemName: "shuffle")
+                            Text("シャッフル再生").bold()
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(appAccentDeep)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                }
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                    FlashRow {
+                        playFrom(index, shuffled: false)
+                    } content: {
+                        DirectTrackRow(track: track)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                    }
+                    Divider().padding(.leading, 86)
+                }
+            }
+            }
+        }
+        .navigationTitle(title)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .task { await load() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            Group {
+                if let s = thumbnailURL, let url = URL(string: s) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default: headerPlaceholder
+                        }
+                    }
+                } else {
+                    headerPlaceholder
+                }
+            }
+            .frame(width: 64, height: 64)
+            .background(Color.white.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Text("\(tracks.count) 曲")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+    }
+
+    private var headerPlaceholder: some View {
+        Image(systemName: "music.note.list")
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func playFrom(_ index: Int, shuffled: Bool) {
+        Task {
+            if !state.directMode { await state.stop() }
+            if shuffled {
+                state.direct.shuffleEnabled = true
+                await state.playDirectList(tracks, index: 0)
+            } else {
+                await state.playDirectList(tracks, index: index)
+            }
+        }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        tracks = (try? await state.relay.playlist(id: browseId))?.tracks ?? []
     }
 }
 
