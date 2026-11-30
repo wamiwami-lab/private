@@ -10,6 +10,9 @@ final class AppState: ObservableObject {
     let sendspin = SendspinService()
     let relay = RelayClient()
     let direct = DirectPlayer()
+    /// Dynamic Island Live Activity for the direct route (pixel
+    /// Yachiyo + the relay's real waveform peaks).
+    let liveActivity = LiveActivityController()
 
     /// Playback route: false = Music Assistant + Sendspin (original),
     /// true = direct route (K70 relay + local AVAudioEngine playback
@@ -75,10 +78,25 @@ final class AppState: ObservableObject {
 
     init() {
         direct.relay = relay
+        liveActivity.relay = relay
         // Views observe AppState only; re-emit the direct player's
         // changes so the Now Playing UI follows it in direct mode.
         direct.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        // Keep the Live Activity in step with track / play-state
+        // changes immediately, not just on the 2 s poll — the poll
+        // can lag when the app is backgrounded.
+        Publishers.CombineLatest(direct.$currentIndex, direct.$isPlaying)
+            .sink { [weak self] _, _ in
+                guard let self, self.directMode else { return }
+                self.liveActivity.sync(
+                    track: self.direct.currentTrack,
+                    isPlaying: self.direct.isPlaying,
+                    elapsed: self.direct.elapsed,
+                    duration: self.direct.duration
+                )
+            }
             .store(in: &cancellables)
         if let arr = UserDefaults.standard.array(forKey: Self.searchHistoryKey) as? [String] {
             searchHistory = arr
@@ -345,6 +363,8 @@ final class AppState: ObservableObject {
             updateNowPlayingInfoDirect()
             return
         }
+        // The Live Activity belongs to the direct route only.
+        liveActivity.end()
         guard let pid = ownPlayer?.id else {
             await discoverOwnPlayer()
             return
@@ -452,6 +472,7 @@ final class AppState: ObservableObject {
         let center = MPNowPlayingInfoCenter.default()
         guard let track = direct.currentTrack else {
             center.nowPlayingInfo = nil
+            liveActivity.end()
             return
         }
         var info: [String: Any] = [
@@ -468,6 +489,12 @@ final class AppState: ObservableObject {
             info[MPMediaItemPropertyArtwork] = Self.makeArtwork(img)
         }
         center.nowPlayingInfo = info
+        liveActivity.sync(
+            track: track,
+            isPlaying: direct.isPlaying,
+            elapsed: direct.elapsed,
+            duration: direct.duration
+        )
 
         if let urlString = track.thumbnailURL, urlString != artworkURL {
             artworkURL = urlString
@@ -512,6 +539,7 @@ final class AppState: ObservableObject {
     func stop() async {
         if directMode {
             direct.stopPlayback()
+            liveActivity.end()
             return
         }
         guard let pid = ownPlayer?.id else { return }

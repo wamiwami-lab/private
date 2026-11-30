@@ -43,4 +43,25 @@ final class RelayClient: Sendable {
     func trackURL(videoId: String) -> URL? {
         URL(string: "\(baseURL)/track?v=\(videoId)")
     }
+
+    /// Whole-track waveform peaks from the relay (240 values,
+    /// 0...255), for the Live Activity's Dynamic Island waveform.
+    /// The first call for an uncached track makes the relay download
+    /// and decode it, which can take a while — hence the long
+    /// timeout. Returns nil on any failure; the island then shows a
+    /// flat line and the next sync retries.
+    func waveform(videoId: String) async -> [Int]? {
+        var comps = URLComponents(string: baseURL + "/waveform")
+        comps?.queryItems = [URLQueryItem(name: "v", value: videoId)]
+        guard let url = comps?.url else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 120
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = obj["peaks"] as? [Any]
+        else { return nil }
+        let peaks = raw.compactMap { ($0 as? NSNumber)?.intValue }
+        return peaks.isEmpty ? nil : peaks
+    }
 }

@@ -1,0 +1,119 @@
+import ActivityKit
+import Foundation
+
+/// Owns the MusicApp Live Activity for direct-route playback.
+///
+/// AppState calls sync() next to its Now Playing updates (the 2 s
+/// poll) and immediately on track / play-state changes; the
+/// controller dedupes against the last pushed state, so the chatty
+/// call sites cost nothing. Waveform peaks are fetched from the
+/// relay once per track and cached; until they land, the island
+/// shows a flat line and the next poll fills them in.
+@MainActor
+final class LiveActivityController {
+    /// Set by AppState (same instance the DirectPlayer uses).
+    var relay: RelayClient?
+
+    private var activity: Activity<MusicActivityAttributes>?
+    private var cleanedLeftovers = false
+    private var peaksCache: [String: [Int]] = [:]
+    private var peaksInFlight: Set<String> = []
+
+    // Last pushed state signature, for dedupe.
+    private var lastVideoId: String?
+    private var lastIsPlaying: Bool?
+    private var lastStartedAt: Date?
+    private var lastPeaksCount = -1
+
+    func sync(track: DirectTrack?, isPlaying: Bool, elapsed: Double, duration: Double) {
+        guard let track else {
+            end()
+            return
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        if !cleanedLeftovers {
+            cleanedLeftovers = true
+            // A previous app run may have left an activity behind
+            // (the app was killed mid-playback); clear those before
+            // starting ours.
+            for leftover in Activity<MusicActivityAttributes>.activities {
+                Task { await leftover.end(nil, dismissalPolicy: .immediate) }
+            }
+        }
+
+        fetchPeaksIfNeeded(for: track.videoId)
+        let peaks = peaksCache[track.videoId] ?? []
+        let dur = duration > 0 ? duration : Double(track.duration)
+        // While paused the position is frozen; pin startedAt to a
+        // fixed epoch so repeated syncs dedupe instead of pushing a
+        // "new" startedAt every poll.
+        let startedAt = isPlaying
+            ? Date().addingTimeInterval(-elapsed)
+            : Date(timeIntervalSince1970: 0)
+        let state = MusicActivityAttributes.ContentState(
+            title: track.title,
+            artist: track.artist,
+            isPlaying: isPlaying,
+            startedAt: startedAt,
+            frozenElapsed: elapsed,
+            duration: dur,
+            peaks: peaks
+        )
+        let stale = (isPlaying ? startedAt : Date()).addingTimeInterval(dur + 300)
+
+        if let activity {
+            let drift = lastStartedAt.map { abs($0.timeIntervalSince(startedAt)) } ?? 999
+            if lastVideoId == track.videoId, lastIsPlaying == isPlaying,
+               lastPeaksCount == peaks.count, drift < 3 {
+                return
+            }
+            remember(videoId: track.videoId, isPlaying: isPlaying,
+                     startedAt: startedAt, peaksCount: peaks.count)
+            Task { await activity.update(ActivityContent(state: state, staleDate: stale)) }
+        } else {
+            do {
+                activity = try Activity.request(
+                    attributes: MusicActivityAttributes(),
+                    content: ActivityContent(state: state, staleDate: stale),
+                    pushType: nil
+                )
+                remember(videoId: track.videoId, isPlaying: isPlaying,
+                         startedAt: startedAt, peaksCount: peaks.count)
+            } catch {
+                // Live Activities unavailable (disabled by the user
+                // or unsupported): stay silent, playback is unaffected.
+                activity = nil
+            }
+        }
+    }
+
+    func end() {
+        lastVideoId = nil
+        lastIsPlaying = nil
+        lastStartedAt = nil
+        lastPeaksCount = -1
+        guard let activity else { return }
+        self.activity = nil
+        Task { await activity.end(nil, dismissalPolicy: .immediate) }
+    }
+
+    private func remember(videoId: String, isPlaying: Bool, startedAt: Date, peaksCount: Int) {
+        lastVideoId = videoId
+        lastIsPlaying = isPlaying
+        lastStartedAt = startedAt
+        lastPeaksCount = peaksCount
+    }
+
+    private func fetchPeaksIfNeeded(for videoId: String) {
+        guard peaksCache[videoId] == nil, !peaksInFlight.contains(videoId),
+              let relay else { return }
+        peaksInFlight.insert(videoId)
+        Task {
+            let peaks = await relay.waveform(videoId: videoId)
+            peaksInFlight.remove(videoId)
+            if let peaks {
+                peaksCache[videoId] = peaks
+            }
+        }
+    }
+}

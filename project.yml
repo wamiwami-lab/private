@@ -17,8 +17,11 @@ targets:
     platform: iOS
     sources:
       - Sources/MusicApp
+      - Sources/Shared
     dependencies:
       - package: SendspinKit
+      - target: MusicWidgets
+        embed: true
     info:
       path: Sources/MusicApp/Info.plist
       properties:
@@ -29,6 +32,9 @@ targets:
         # Background audio so Sendspin playback continues with the screen off.
         UIBackgroundModes:
           - audio
+        # Live Activity (Dynamic Island pixel Yachiyo + waveform)
+        # for direct-route playback.
+        NSSupportsLiveActivities: true
         # Local network access (the MA server lives on the home LAN / tailnet).
         NSLocalNetworkUsageDescription: "ホームサーバー上の Music Assistant に接続するためにローカルネットワークへのアクセスが必要です。"
         NSBonjourServices:
@@ -50,6 +56,25 @@ targets:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: com.yachiyo.musicapp
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Manual
+  MusicWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Sources/MusicWidgets
+      - Sources/Shared
+    info:
+      path: Sources/MusicWidgets/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yachiyo.musicapp.widgets
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
