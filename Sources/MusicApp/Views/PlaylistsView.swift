@@ -32,7 +32,7 @@ struct PlaylistsView: View {
                             PlaylistRow(playlist: playlist)
                         }
                         .buttonStyle(.plain)
-                        Divider().padding(.leading, 88)
+                        Divider().padding(.leading, 86)
                     }
                 }
                 .padding(.vertical, 6)

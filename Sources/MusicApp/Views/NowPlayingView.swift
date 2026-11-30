@@ -16,7 +16,7 @@ struct NowPlayingView: View {
     // 今回は画面を「舞台（ジャケット＋曲名）」と「下部の操作デッキ」に分け、
     // スクロールしない1画面の構図にした。曲名は左寄せの大きな見出しにし、
     // 操作は下部デッキに集約する。
-    private let accentOn = Color(red: 1.0, green: 0.70, blue: 0.36)
+    // アクセント色は AppBackground.swift の appAccentOn を単一定義として使う。
 
     var body: some View {
         NavigationStack {
@@ -108,21 +108,31 @@ struct NowPlayingView: View {
                     Task { await state.toggleShuffle() }
                 } label: {
                     Image(systemName: "shuffle")
-                        .foregroundStyle(state.npShuffle ? accentOn : .white.opacity(0.45))
+                        .foregroundStyle(state.npShuffle ? appAccentOn : .white.opacity(0.45))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("シャッフル")
+                .accessibilityValue(state.npShuffle ? "オン" : "オフ")
+                .accessibilityAddTraits(state.npShuffle ? [.isSelected] : [])
                 Button {
                     Task { await state.cycleRepeat() }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: state.npRepeat == "one" ? "repeat.1" : "repeat")
-                            .foregroundStyle(state.npRepeat == "off" ? .white.opacity(0.45) : accentOn)
+                            .foregroundStyle(state.npRepeat == "off" ? .white.opacity(0.45) : appAccentOn)
                         if state.npRepeat != "off" {
                             Text(state.npRepeat)
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.7))
                         }
                     }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel("リピート")
+                .accessibilityValue(state.npRepeat == "one" ? "1曲" : state.npRepeat == "all" ? "全曲" : "オフ")
+                .accessibilityAddTraits(state.npRepeat == "off" ? [] : [.isSelected])
                 if state.directMode {
                     Button {
                         Task {
@@ -135,8 +145,11 @@ struct NowPlayingView: View {
                         }
                     } label: {
                         Image(systemName: currentSaved ? "arrow.down.circle.fill" : "arrow.down.circle")
-                            .foregroundStyle(currentSaved ? accentOn : .white.opacity(0.75))
+                            .foregroundStyle(currentSaved ? appAccentOn : .white.opacity(0.75))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel(currentSaved ? "ライブラリから削除" : "ライブラリに保存")
                 }
                 Spacer()
                 Button {
@@ -144,7 +157,10 @@ struct NowPlayingView: View {
                 } label: {
                     Image(systemName: "stop.fill")
                         .foregroundStyle(.white.opacity(0.75))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("停止")
                 Button {
                     showQueue = true
                 } label: {
@@ -154,7 +170,10 @@ struct NowPlayingView: View {
                             .font(.subheadline)
                     }
                     .foregroundStyle(.white.opacity(0.9))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel("キューを表示、\(state.npQueueCount)曲")
             }
             .font(.title3)
             volumeRow
@@ -194,7 +213,10 @@ struct NowPlayingView: View {
             Button { Task { await state.previous() } } label: {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 30))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("前の曲")
             Button { Task { await state.playPause() } } label: {
                 ZStack {
                     Circle().fill(.white.opacity(0.16)).frame(width: 88, height: 88)
@@ -202,10 +224,14 @@ struct NowPlayingView: View {
                         .font(.system(size: 38))
                 }
             }
+            .accessibilityLabel(state.npIsPlaying ? "一時停止" : "再生")
             Button { Task { await state.next() } } label: {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 30))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("次の曲")
         }
         .foregroundStyle(.white)
     }

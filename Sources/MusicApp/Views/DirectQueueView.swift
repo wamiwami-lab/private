@@ -95,7 +95,7 @@ private struct DirectQueueRow: View {
                 placeholderIcon
             }
         }
-        .frame(width: 52, height: 52)
+        .frame(width: 56, height: 56)
         .background(Color.white.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
