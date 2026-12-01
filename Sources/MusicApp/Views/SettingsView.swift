@@ -67,7 +67,7 @@ struct SettingsView: View {
                 Section("情報") {
                     LabeledContent("自分のプレイヤー", value: state.ownPlayer?.name ?? "未検出")
                     LabeledContent("プレイヤーID", value: state.ownPlayer?.id ?? "-")
-                    LabeledContent("ビルドタグ", value: "ROT-DIAG-2")
+                    LabeledContent("ビルドタグ", value: "ROT-DIAG-3")
                 }
             }
             .scrollContentBackground(.hidden)

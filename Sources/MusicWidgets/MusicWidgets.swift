@@ -42,13 +42,24 @@ struct MusicLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                // DIAGNOSTIC (ROT-DIAG-2): the proven pixel
-                // Yachiyo, to separate "the region renders at
-                // all" from "the rotation image loads". The
-                // rotation view stays in minimal for this build.
-                YachiyoView(state: context.state, size: 22)
+                // DIAGNOSTIC (ROT-DIAG-3): pure SwiftUI text, no
+                // images and no state, to test whether this
+                // activity's compact regions render at all. The
+                // expanded view renders perfectly (device photo,
+                // 2026-12-02), so if even this stays a grey box,
+                // the pill is not showing this activity's compact
+                // content. The rotation view stays in minimal.
+                Text("L")
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(Color.red)
             } compactTrailing: {
-                MiniWaveform(state: context.state)
+                Text("R")
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(Color.blue)
             } minimal: {
                 RotationImageView(state: context.state, size: 30)
             }
