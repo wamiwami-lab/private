@@ -42,7 +42,11 @@ struct MusicLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                RotationImageView(state: context.state, size: 22)
+                // DIAGNOSTIC (ROT-DIAG-2): the proven pixel
+                // Yachiyo, to separate "the region renders at
+                // all" from "the rotation image loads". The
+                // rotation view stays in minimal for this build.
+                YachiyoView(state: context.state, size: 22)
             } compactTrailing: {
                 MiniWaveform(state: context.state)
             } minimal: {
