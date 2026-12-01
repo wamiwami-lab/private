@@ -45,45 +45,38 @@ struct MusicLiveActivity: Widget {
 
 // MARK: - Pixel Yachiyo
 
-/// The pixel-art Yachiyo. While playing she bounces with a music
-/// note (frame-swap via TimelineView, the Pixel Pals technique);
-/// while paused she idles and blinks every few seconds. The sprites
-/// sit on black, which is exactly the island's background, so the
-/// square edges disappear there.
+/// The pixel-art Yachiyo. While playing she shows the animfx
+/// animation frames: the app derives the frame from the playback
+/// position and pushes it in the content state (at most once per
+/// second), and the notes / sparkles are baked into the frames
+/// themselves. While paused she idles and blinks every few seconds.
+/// The sprites sit on black, which is exactly the island's
+/// background, so the square edges disappear there.
 struct YachiyoView: View {
     let state: MusicActivityAttributes.ContentState
     let size: CGFloat
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: state.isPlaying ? 0.34 : 0.85)) { ctx in
-            frame(at: ctx.date)
-        }
-        .frame(width: size, height: size)
-    }
-
-    @ViewBuilder
-    private func frame(at date: Date) -> some View {
-        if state.isPlaying {
-            let tick = Int(date.timeIntervalSince1970 / 0.34)
-            ZStack(alignment: .topTrailing) {
-                Image(uiImage: YachiyoSprites.singImage)
+        Group {
+            if state.isPlaying {
+                Image(uiImage: YachiyoSprites.animFrame(state.frameIndex))
                     .resizable()
                     .interpolation(.none)
                     .scaledToFit()
-                    .offset(y: tick % 2 == 0 ? 0 : -size * 0.07)
-                Text("♪")
-                    .font(.system(size: size * 0.5, weight: .bold))
-                    .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.3))
-                    .opacity(tick % 2 == 0 ? 1 : 0.2)
-                    .offset(x: size * 0.1, y: -size * 0.14)
+                    .id(state.frameIndex)
+                    .transition(.opacity)
+                    .animation(.easeInOut(duration: 0.3), value: state.frameIndex)
+            } else {
+                TimelineView(.periodic(from: .now, by: 0.85)) { ctx in
+                    let tick = Int(ctx.date.timeIntervalSince1970 / 0.85) % 4
+                    Image(uiImage: tick == 2 ? YachiyoSprites.blinkImage : YachiyoSprites.idleImage)
+                        .resizable()
+                        .interpolation(.none)
+                        .scaledToFit()
+                }
             }
-        } else {
-            let tick = Int(date.timeIntervalSince1970 / 0.85) % 4
-            Image(uiImage: tick == 2 ? YachiyoSprites.blinkImage : YachiyoSprites.idleImage)
-                .resizable()
-                .interpolation(.none)
-                .scaledToFit()
         }
+        .frame(width: size, height: size)
     }
 }
 

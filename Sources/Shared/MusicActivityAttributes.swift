@@ -22,6 +22,13 @@ struct MusicActivityAttributes: ActivityAttributes {
         /// Whole-track waveform peaks, 0...255 (240 values from the
         /// relay; empty until the fetch lands).
         var peaks: [Int]
+        /// Which animfx Yachiyo frame to show while playing:
+        /// 0...3 are the right-facing singing poses, 4...7 the same
+        /// poses mirrored. The app advances it from the playback
+        /// position (2 fps phase, direction flips about every 5 s)
+        /// and pushes updates at most once per second. Unused while
+        /// paused (the widget shows the idle / blink sprites).
+        var frameIndex: Int
 
         /// Playback position at `date`.
         func elapsed(at date: Date) -> Double {
