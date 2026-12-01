@@ -93,21 +93,25 @@ struct YachiyoView: View {
 }
 
 /// The rotating Yachiyo illustration for the island's compact
-/// leading and minimal regions: one of 50 illustrations bundled
-/// in this extension as base64 PNG text resources
-/// (rotation-img-1.txt ... -5.txt, ten images per file, in
-/// order). `state.frameIndex` picks the image; the app advances
-/// it at random every 5-15 s for as long as the activity lives,
+/// leading and minimal regions: one of 50 illustrations whose
+/// PNG data is embedded as base64 in this target's code
+/// (RotationImageData1.swift ... 5.swift, ten images each) and
+/// decoded in-process - the same route YachiyoSprites takes.
+/// `state.frameIndex` picks the image; the app advances it at
+/// random every 5-15 s for as long as the activity lives,
 /// playing or paused. 0 means "no pick yet" and shows the
 /// first image, as does any out-of-range value. The
 /// illustrations sit on black, which is exactly the island's
 /// background, so the square edges disappear there.
 ///
-/// The images ride as plain text resources - the same route
-/// the mask font takes - because the asset-catalog version of
-/// this view rendered empty on device: the catalog restored by
-/// Tools/render_icon.swift never reached this extension's
-/// bundle in the CI build.
+/// Two bundle-resource routes were tried first and both
+/// rendered empty on device, even though the CI build log
+/// verified the files were copied into this extension's
+/// bundle: an asset catalog restored by Tools/render_icon.swift,
+/// then plain text resources read via Bundle.main. If decoding
+/// somehow still fails, the view falls back to an orange tile
+/// with the index number, so the failure is visible as such
+/// instead of masquerading as an empty region.
 struct RotationImageView: View {
     let state: MusicActivityAttributes.ContentState
     let size: CGFloat
@@ -120,34 +124,42 @@ struct RotationImageView: View {
                     .resizable()
                     .scaledToFit()
             } else {
-                Color.clear
+                ZStack {
+                    Color.orange
+                    Text("\(index)")
+                        .font(.system(size: size * 0.5, weight: .bold))
+                        .foregroundStyle(.white)
+                }
             }
         }
         .frame(width: size, height: size)
     }
 }
 
-/// Decodes the bundled rotation illustrations on demand.
-/// File N holds images (N-1)*10+1 ... N*10, one base64 PNG
-/// per line. Decoded images are cached for the life of this
-/// (short-lived) extension process.
+/// Decodes the embedded rotation illustrations on demand.
+/// Group N holds images (N-1)*10+1 ... N*10. Decoded images
+/// are cached for the life of this (short-lived) extension
+/// process.
 enum RotationSprites {
     // Benign cache (worst case: a duplicate decode), hence
     // nonisolated(unsafe) under Swift 6 concurrency checking.
     nonisolated(unsafe) private static var cache: [Int: UIImage] = [:]
 
+    private static let groups: [[String]] = [
+        RotationImageData1.images,
+        RotationImageData2.images,
+        RotationImageData3.images,
+        RotationImageData4.images,
+        RotationImageData5.images,
+    ]
+
     static func image(index: Int) -> UIImage? {
         if let cached = cache[index] { return cached }
-        let file = (index - 1) / 10 + 1
+        let group = (index - 1) / 10
         let line = (index - 1) % 10
-        guard let url = Bundle.main.url(
-                forResource: "rotation-img-\(file)", withExtension: "txt"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return nil
-        }
-        let lines = text.split(separator: "\n")
-        guard line < lines.count,
-              let data = Data(base64Encoded: String(lines[line])),
+        guard groups.indices.contains(group),
+              line < groups[group].count,
+              let data = Data(base64Encoded: groups[group][line]),
               let image = UIImage(data: data) else {
             return nil
         }
