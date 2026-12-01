@@ -123,20 +123,34 @@ struct AnimMaskView: View {
                     .interpolation(.none)
                     .scaledToFit()
                     .mask {
-                        // The timer text is several glyph cells
-                        // wide; without fixedSize it wraps or
-                        // truncates inside the small frame and the
-                        // seconds-units cell never lands on the
-                        // image (and the text can stretch the
-                        // surrounding layout). fixedSize keeps the
-                        // full line at its intrinsic width, the
-                        // trailing-aligned frame puts the last cell
-                        // exactly over the square image, and the
-                        // clip keeps the overflow inside the frame.
+                        // Geometry, kept as deterministic as
+                        // possible. The font size equals the image
+                        // side, and every glyph cell in YachiyoMask
+                        // is exactly 1 em wide and 1 em tall, so a
+                        // solid '0' cell is a square exactly the
+                        // size of the image. The text stays at its
+                        // intrinsic width (fixedSize) inside a
+                        // fixed square frame with trailing
+                        // alignment, which puts the last cell - the
+                        // seconds-units digit - exactly over the
+                        // image, and the frame clips the rest of
+                        // the string so it cannot widen the layout.
+                        // There is deliberately NO lineLimit here:
+                        // a line-limited text wider than its frame
+                        // can take the truncation path and replace
+                        // its tail - the seconds-units digit
+                        // itself - with an ellipsis, which is an
+                        // empty glyph in this font, so the mask
+                        // would never turn solid. That is the
+                        // leading suspect for why the previous
+                        // build showed no Yachiyo at all while the
+                        // plain-drawn diagnostic text worked; it is
+                        // not confirmed (no device-side proof), so
+                        // the expanded island also carries a large
+                        // copy of this view for diagnosis.
                         Text(timerInterval: layerStart(slot)...layerEnd(slot),
                              countsDown: false)
                             .font(.custom(YachiyoMaskFont.name, size: size))
-                            .lineLimit(1)
                             .fixedSize()
                             .frame(width: size, height: size, alignment: .trailing)
                             .clipped()
@@ -163,31 +177,50 @@ struct AnimMaskView: View {
     }
 }
 
-/// Diagnostic for the mask font, shown only in the expanded
-/// island: the flipbook's timer text drawn as-is (not used as a
-/// mask) in the YachiyoMask font, inside a small fixed frame next
-/// to a plain-font label. Reading it on device: if the bundled
-/// font reaches the rendering, only solid blocks come and go (the
-/// '0' glyphs) and no digits are ever visible; if ordinary digits
-/// count up instead, the font is not resolved and AnimMaskView
-/// cannot work; if the frame stays empty even at a '0' second,
-/// the glyphs render empty. Remove once the hack is confirmed.
+/// Diagnostics for the mask hack, shown only in the expanded
+/// island. Top row: the flipbook's timer text drawn as-is (not
+/// used as a mask) in the YachiyoMask font, inside a small fixed
+/// frame next to a plain-font label. Reading it on device: if the
+/// bundled font reaches the rendering, only solid blocks come and
+/// go (the '0' glyphs) and no digits are ever visible; if ordinary
+/// digits count up instead, the font is not resolved and
+/// AnimMaskView cannot work; if the frame stays empty even at a
+/// '0' second, the glyphs render empty. (On the 28d1c79c build
+/// this row showed the blocks coming and going, so the font and
+/// the timer text are confirmed working.)
+/// Bottom row: a large AnimMaskView - the same component and the
+/// same `startedAt` anchor as the real display, only bigger -
+/// next to one animfx frame drawn without any mask. If the still
+/// shows but the large AnimMaskView stays black, the fault is in
+/// the mask path, not in image decoding or the font. Remove once
+/// the hack is confirmed.
 struct MaskFontDiagnostic: View {
     let state: MusicActivityAttributes.ContentState
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text("MASK:")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text(timerInterval: state.startedAt...state.startedAt.addingTimeInterval(8 * 3600),
-                 countsDown: false)
-                .font(.custom(YachiyoMaskFont.name, size: 14))
-                .lineLimit(1)
-                .frame(width: 72, height: 16, alignment: .leading)
-                .clipped()
-                .foregroundStyle(.white)
-            Spacer()
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Text("MASK:")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(timerInterval: state.startedAt...state.startedAt.addingTimeInterval(8 * 3600),
+                     countsDown: false)
+                    .font(.custom(YachiyoMaskFont.name, size: 14))
+                    .lineLimit(1)
+                    .frame(width: 72, height: 16, alignment: .leading)
+                    .clipped()
+                    .foregroundStyle(.white)
+                Spacer()
+            }
+            HStack(spacing: 8) {
+                AnimMaskView(state: state, size: 96)
+                Image(uiImage: YachiyoSprites.animFrame(0))
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFit()
+                    .frame(width: 48, height: 48)
+                Spacer()
+            }
         }
     }
 }
