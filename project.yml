@@ -65,11 +65,30 @@ targets:
     type: app-extension
     platform: iOS
     sources:
-      - Sources/MusicWidgets
+      - path: Sources/MusicWidgets
+        excludes:
+          # Bundled via the explicit resources entry below, not
+          # as a source-folder member.
+          - YachiyoMask.ttf
+      # Live Activity flipbook mask font. No .ttf binary is
+      # committed (the push pipeline is text-only): CI decodes
+      # Fonts/YachiyoMask.b64 into this path BEFORE running
+      # XcodeGen (Tools/render_icon.swift does it; the workflow
+      # runs that script first), so the file exists by the time
+      # this project is generated. Generating the project locally
+      # without that decode step fails on this missing path -
+      # decode the .b64 first.
+      - path: Sources/MusicWidgets/YachiyoMask.ttf
+        buildPhase: resources
       - Sources/Shared
     info:
       path: Sources/MusicWidgets/Info.plist
       properties:
+        # Activates the bundled mask font for this extension, so
+        # Font.custom("YachiyoMask") resolves without any runtime
+        # registration (see YachiyoMaskFont).
+        UIAppFonts:
+          - YachiyoMask.ttf
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

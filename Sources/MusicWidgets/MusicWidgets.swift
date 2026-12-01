@@ -36,7 +36,10 @@ struct MusicLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    ExpandedWaveform(state: context.state)
+                    VStack(spacing: 4) {
+                        ExpandedWaveform(state: context.state)
+                        MaskFontDiagnostic(state: context.state)
+                    }
                 }
             } compactLeading: {
                 YachiyoView(state: context.state, size: 22)
@@ -120,14 +123,28 @@ struct AnimMaskView: View {
                     .interpolation(.none)
                     .scaledToFit()
                     .mask {
+                        // The timer text is several glyph cells
+                        // wide; without fixedSize it wraps or
+                        // truncates inside the small frame and the
+                        // seconds-units cell never lands on the
+                        // image (and the text can stretch the
+                        // surrounding layout). fixedSize keeps the
+                        // full line at its intrinsic width, the
+                        // trailing-aligned frame puts the last cell
+                        // exactly over the square image, and the
+                        // clip keeps the overflow inside the frame.
                         Text(timerInterval: layerStart(slot)...layerEnd(slot),
                              countsDown: false)
                             .font(.custom(YachiyoMaskFont.name, size: size))
+                            .lineLimit(1)
+                            .fixedSize()
                             .frame(width: size, height: size, alignment: .trailing)
+                            .clipped()
                     }
             }
         }
         .frame(width: size, height: size)
+        .clipped()
     }
 
     /// Layer `slot` must read seconds-units '0' while the track
@@ -143,6 +160,35 @@ struct AnimMaskView: View {
         // Live Activities live at most 8 hours; timer text clamps
         // (stops advancing) at the end of its interval.
         layerStart(slot).addingTimeInterval(8 * 3600)
+    }
+}
+
+/// Diagnostic for the mask font, shown only in the expanded
+/// island: the flipbook's timer text drawn as-is (not used as a
+/// mask) in the YachiyoMask font, inside a small fixed frame next
+/// to a plain-font label. Reading it on device: if the bundled
+/// font reaches the rendering, only solid blocks come and go (the
+/// '0' glyphs) and no digits are ever visible; if ordinary digits
+/// count up instead, the font is not resolved and AnimMaskView
+/// cannot work; if the frame stays empty even at a '0' second,
+/// the glyphs render empty. Remove once the hack is confirmed.
+struct MaskFontDiagnostic: View {
+    let state: MusicActivityAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("MASK:")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(timerInterval: state.startedAt...state.startedAt.addingTimeInterval(8 * 3600),
+                 countsDown: false)
+                .font(.custom(YachiyoMaskFont.name, size: 14))
+                .lineLimit(1)
+                .frame(width: 72, height: 16, alignment: .leading)
+                .clipped()
+                .foregroundStyle(.white)
+            Spacer()
+        }
     }
 }
 

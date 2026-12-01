@@ -5,6 +5,13 @@ import AppKit
 // Run on the macOS build runner before XcodeGen generates the project:
 //   swift Tools/render_icon.swift
 // The PNG is a build artifact and is intentionally not committed.
+//
+// This script also materializes the Live Activity mask font (see the
+// bottom of the file): only the base64 text Fonts/YachiyoMask.b64 is
+// committed, and the decoded .ttf must exist before XcodeGen runs
+// because project.yml bundles it as a widget-extension resource. It
+// lives here rather than in a workflow step because the integration
+// used to push this repo cannot modify .github/workflows files.
 
 let size = 1024
 let out = CommandLine.arguments.count > 1
@@ -61,3 +68,24 @@ guard let png = rep.representation(using: .png, properties: [:]) else {
 }
 try png.write(to: URL(fileURLWithPath: out))
 print("wrote \(out)")
+
+// Materialize the Live Activity mask font from its committed
+// base64 form (see the header comment). Runs from the repo root,
+// like the icon render above.
+let fontB64Path = "Fonts/YachiyoMask.b64"
+let fontOutPath = "Sources/MusicWidgets/YachiyoMask.ttf"
+do {
+    let b64Text = try String(contentsOfFile: fontB64Path, encoding: .utf8)
+    guard let fontData = Data(base64Encoded:
+        b64Text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+        FileHandle.standardError.write(
+            "failed to base64-decode \(fontB64Path)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    try fontData.write(to: URL(fileURLWithPath: fontOutPath))
+    print("wrote \(fontOutPath)")
+} catch {
+    FileHandle.standardError.write(
+        "mask font decode failed: \(error)\n".data(using: .utf8)!)
+    exit(1)
+}
