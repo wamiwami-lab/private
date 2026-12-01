@@ -122,21 +122,60 @@ struct FlipbookGlyphView: View {
         // every glyph cell in YachiyoMask is exactly 1 em wide
         // and 1 em tall with the frame bitmap filling the whole
         // cell, so one digit cell is exactly the square shown.
-        // The text stays at its intrinsic width (fixedSize)
-        // inside the fixed square frame with trailing alignment,
-        // which puts the last cell - the seconds-units digit -
-        // over the frame, and the clip keeps the rest of the
-        // string from widening the layout. There is deliberately
-        // NO lineLimit here: a line-limited text wider than its
-        // frame can take the truncation path and replace its
-        // tail - the seconds-units digit itself - with an
-        // ellipsis, which is an empty glyph in this font.
+        // The text sits in the fixed square frame with trailing
+        // alignment, which puts the last cell - the
+        // seconds-units digit - over the frame, and the clip
+        // keeps the rest of the string from widening the layout.
+        // There is deliberately NO fixedSize here: on device
+        // (2026-12-01) the fixedSize version of this view stayed
+        // frozen on the lock screen and vanished entirely from
+        // the expanded island's leading region (zero-sized or
+        // pushed out of frame), while the same timer text drawn
+        // un-fixed and un-clipped (the MASK diagnostic row)
+        // ticked its seconds-units glyph every second - so the
+        // intrinsic-size pin is the prime suspect and is
+        // dropped. There is also NO lineLimit: a line-limited
+        // text wider than its frame can take the truncation
+        // path and replace its tail - the seconds-units digit
+        // itself - with an ellipsis, which is an empty glyph in
+        // this font.
         Text(timerInterval: state.startedAt...state.startedAt.addingTimeInterval(8 * 3600),
              countsDown: false)
             .font(.custom(YachiyoMaskFont.name, size: size))
-            .fixedSize()
             .frame(width: size, height: size, alignment: .trailing)
             .clipped()
+    }
+}
+
+/// The flipbook's timer text drawn as a whole string in the
+/// YachiyoMask font: no fixedSize, no clip, no single-cell
+/// window - every digit cell shows its frame glyph at once.
+/// This is the control form that was proven on device
+/// (2026-12-01): in the expanded island's un-clipped MASK row,
+/// the seconds-units glyph - and only that glyph - swapped
+/// every second, i.e. the timer redraw and the sbix glyph swap
+/// both work when the text is laid out plainly. Anchored to
+/// `state.startedAt` like every other flipbook view, so the
+/// string counts the track position. While paused, or when
+/// the frame font is unavailable, it falls back to the static
+/// first animfx frame, mirroring the branching around
+/// FlipbookGlyphView. Lock-screen diagnostic only (see
+/// FlipbookDiagnostic); remove once the hack is confirmed.
+struct FlipbookStringView: View {
+    let state: MusicActivityAttributes.ContentState
+
+    var body: some View {
+        if state.isPlaying && YachiyoMaskFont.isAvailable {
+            Text(timerInterval: state.startedAt...Date.distantFuture,
+                 countsDown: false)
+                .font(.custom(YachiyoMaskFont.name, size: 32))
+        } else {
+            Image(uiImage: YachiyoSprites.animFrame(0))
+                .resizable()
+                .interpolation(.none)
+                .scaledToFit()
+                .frame(width: 32, height: 32)
+        }
     }
 }
 
@@ -178,33 +217,36 @@ struct MaskFontDiagnostic: View {
 /// which has the vertical room the expanded island lacks:
 /// (a) the flipbook itself at 64 pt - the same component and
 /// the same `startedAt` anchor as the real display, only
-/// bigger; (b) one animfx frame drawn as a plain image, so if
-/// the still shows but (a) stays black the fault is in the
-/// glyph path, not in image decoding; (c) the MASK row. Remove
-/// once the hack is confirmed.
+/// bigger; (b) the whole-string glyph view (FlipbookStringView),
+/// the control form proven on device to tick every second - if
+/// (b) animates here but (a) does not, the single-cell
+/// frame/clip is the remaining suspect; (c) one animfx frame
+/// drawn as a plain image, so if the still shows but the glyph
+/// views stay black the fault is in the glyph path, not in
+/// image decoding. The MASK row that used to sit here is
+/// retired - it answered its question (the font resolves and
+/// the timer text ticks); it still lives in the expanded
+/// island as the control. Remove once the hack is confirmed.
 struct FlipbookDiagnostic: View {
     let state: MusicActivityAttributes.ContentState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                if YachiyoMaskFont.isAvailable {
-                    FlipbookGlyphView(state: state, size: 64)
-                } else {
-                    Image(uiImage: YachiyoSprites.singImage)
-                        .resizable()
-                        .interpolation(.none)
-                        .scaledToFit()
-                        .frame(width: 64, height: 64)
-                }
-                Image(uiImage: YachiyoSprites.animFrame(0))
+            if YachiyoMaskFont.isAvailable {
+                FlipbookGlyphView(state: state, size: 64)
+            } else {
+                Image(uiImage: YachiyoSprites.singImage)
                     .resizable()
                     .interpolation(.none)
                     .scaledToFit()
-                    .frame(width: 40, height: 40)
-                Spacer()
+                    .frame(width: 64, height: 64)
             }
-            MaskFontDiagnostic(state: state)
+            FlipbookStringView(state: state)
+            Image(uiImage: YachiyoSprites.animFrame(0))
+                .resizable()
+                .interpolation(.none)
+                .scaledToFit()
+                .frame(width: 40, height: 40)
         }
     }
 }
