@@ -25,20 +25,20 @@ import Foundation
 /// rotation whenever the app is open, not only while playing).
 @MainActor
 final class LiveActivityController {
-    /// Live Activity is enabled (2026-12-01, user decision: test
-    /// build with the animfx frames). History: disabled on
-    /// 2026-11-30 after the first trial - on the direct route the
-    /// system Now Playing owns the Dynamic Island, and when both
-    /// were active iOS split the island and demoted this activity
-    /// to its minimal view (no waveform), while the sub-second
-    /// TimelineView animation froze once the Live Activity update
-    /// budget ran out. The next build drove the animation from
-    /// pushed content updates (frameIndex, throttled to 1 update/s);
-    /// the current build accepts the minimal-view demotion as a
-    /// given and animates entirely on the widget side via the
-    /// timer-text mask hack, so updates are back to state changes
-    /// only.
-    static let isEnabled = true
+    /// Live Activity is DISABLED (2026-12-02, user decision:
+    /// drop the Yachiyo island display and behave like a normal
+    /// music app - system Now Playing only). The 2026-12-01/02
+    /// rotation build worked (the widget rendered fine in the
+    /// expanded view and whenever it held the pill), but during
+    /// playback the system Now Playing owns the Dynamic Island,
+    /// and displacing it would have meant dropping the app's
+    /// Now Playing info - losing lock-screen and headset remote
+    /// controls with it. The user chose the controls. All the
+    /// activity, flipbook and rotation code stays in the tree,
+    /// dormant; flip this back to true to revive it.
+    /// History: disabled on 2026-11-30 after the first trial,
+    /// re-enabled 2026-12-01 for the animfx / rotation tests.
+    static let isEnabled = false
 
     /// Set by AppState (same instance the DirectPlayer uses).
     var relay: RelayClient?
