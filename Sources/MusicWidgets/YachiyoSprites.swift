@@ -13,8 +13,9 @@ enum YachiyoSprites {
 
     /// animfx animation frames for the playing state (64x64, on
     /// black): four singing poses with the effects baked in, plus
-    /// the same four mirrored. `ContentState.frameIndex` selects
-    /// one: 0...3 right-facing, 4...7 mirrored.
+    /// the same four mirrored. `animFrame(_:)` selects one by
+    /// index: 0...3 right-facing, 4...7 mirrored. (AnimMaskView
+    /// cycles them via the timer-text mask hack.)
     static let animImages: [UIImage] = [
         decode(ANIM_1_B64), decode(ANIM_2_B64),
         decode(ANIM_3_B64), decode(ANIM_4_B64),

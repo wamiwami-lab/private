@@ -4,6 +4,12 @@ import WidgetKit
 
 @main
 struct MusicWidgets: WidgetBundle {
+    init() {
+        // Register the flipbook mask font in this process before any
+        // Live Activity view is rendered (see YachiyoMaskFont).
+        _ = YachiyoMaskFont.isAvailable
+    }
+
     var body: some Widget {
         MusicLiveActivity()
     }
@@ -45,13 +51,13 @@ struct MusicLiveActivity: Widget {
 
 // MARK: - Pixel Yachiyo
 
-/// The pixel-art Yachiyo. While playing she shows the animfx
-/// animation frames: the app derives the frame from the playback
-/// position and pushes it in the content state (at most once per
-/// second), and the notes / sparkles are baked into the frames
-/// themselves. While paused she idles and blinks every few seconds.
-/// The sprites sit on black, which is exactly the island's
-/// background, so the square edges disappear there.
+/// The pixel-art Yachiyo. While playing she flipbook-animates via
+/// the timer-text mask hack (AnimMaskView below), with the notes /
+/// sparkles baked into the frames themselves; if the mask font is
+/// unavailable she falls back to the static singing sprite. While
+/// paused she idles and blinks every few seconds. The sprites sit
+/// on black, which is exactly the island's background, so the
+/// square edges disappear there.
 struct YachiyoView: View {
     let state: MusicActivityAttributes.ContentState
     let size: CGFloat
@@ -59,13 +65,14 @@ struct YachiyoView: View {
     var body: some View {
         Group {
             if state.isPlaying {
-                Image(uiImage: YachiyoSprites.animFrame(state.frameIndex))
-                    .resizable()
-                    .interpolation(.none)
-                    .scaledToFit()
-                    .id(state.frameIndex)
-                    .transition(.opacity)
-                    .animation(.easeInOut(duration: 0.3), value: state.frameIndex)
+                if YachiyoMaskFont.isAvailable {
+                    AnimMaskView(state: state, size: size)
+                } else {
+                    Image(uiImage: YachiyoSprites.singImage)
+                        .resizable()
+                        .interpolation(.none)
+                        .scaledToFit()
+                }
             } else {
                 TimelineView(.periodic(from: .now, by: 0.85)) { ctx in
                     let tick = Int(ctx.date.timeIntervalSince1970 / 0.85) % 4
@@ -77,6 +84,65 @@ struct YachiyoView: View {
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// Flipbook Yachiyo driven by timer text alone, with no content
+/// updates: the animfx frames are stacked, and each one is masked
+/// by a `Text(timerInterval:)` rendered in the YachiyoMask font,
+/// whose '0' glyph is a solid block and whose other digits are
+/// empty (see YachiyoMaskFont). The text is trailing-aligned in a
+/// square frame, so only its seconds-units digit cell overlaps the
+/// image; each layer's timer starts at a different whole-second
+/// offset, so that digit reads '0' - turning the layer's mask
+/// solid - during exactly one second of every ten. The visible
+/// sequence is R1 R2 R3 R4 L1 L2 L3 L4 R1 R2 at 1 fps, looping
+/// every 10 s: a decimal seconds digit cannot make an 8 s cycle,
+/// so slots 8 and 9 repeat the first two poses instead of going
+/// blank, and the facing direction flips after every four frames.
+/// The phase is anchored to `ContentState.startedAt`, i.e. to the
+/// track position, so the dance tracks the song, not the wall
+/// clock. (Staggering a second timer by half a second could target
+/// 2 fps; this build keeps the simpler 1 fps form.)
+struct AnimMaskView: View {
+    let state: MusicActivityAttributes.ContentState
+    let size: CGFloat
+
+    /// Frame (a `YachiyoSprites.animFrame` index) shown at each
+    /// slot of the 10 s cycle.
+    private static let slotFrames = [0, 1, 2, 3, 4, 5, 6, 7, 0, 1]
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<Self.slotFrames.count, id: \.self) { slot in
+                Image(uiImage: YachiyoSprites.animFrame(Self.slotFrames[slot]))
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFit()
+                    .mask {
+                        Text(timerInterval: layerStart(slot)...layerEnd(slot),
+                             countsDown: false)
+                            .font(.custom(YachiyoMaskFont.name, size: size))
+                            .frame(width: size, height: size, alignment: .trailing)
+                    }
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    /// Layer `slot` must read seconds-units '0' while the track
+    /// position's whole seconds are congruent to `slot` modulo 10,
+    /// so its timer starts (10 - slot) seconds before the
+    /// position-zero moment; every layer timer is therefore already
+    /// running when the activity appears.
+    private func layerStart(_ slot: Int) -> Date {
+        state.startedAt.addingTimeInterval(Double(slot - 10))
+    }
+
+    private func layerEnd(_ slot: Int) -> Date {
+        // Live Activities live at most 8 hours; timer text clamps
+        // (stops advancing) at the end of its interval.
+        layerStart(slot).addingTimeInterval(8 * 3600)
     }
 }
 
