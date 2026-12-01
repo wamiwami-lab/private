@@ -15,6 +15,14 @@ import Foundation
 /// AnimMaskView / YachiyoMaskFont in the widget target), so this
 /// controller only pushes on track, play-state and peaks changes,
 /// like it did before the animation existed.
+///
+/// The one exception is the Dynamic Island's compact leading /
+/// minimal illustration: it rotates through the 50 bundled rot-XX
+/// images, and rotation is driven from here - a timer re-picks
+/// ContentState.frameIndex at random every 5-15 s and pushes an
+/// update that changes nothing else. It runs for as long as the
+/// activity exists, playing or paused (the user wants the
+/// rotation whenever the app is open, not only while playing).
 @MainActor
 final class LiveActivityController {
     /// Live Activity is enabled (2026-12-01, user decision: test
@@ -45,6 +53,14 @@ final class LiveActivityController {
     private var lastIsPlaying: Bool?
     private var lastStartedAt: Date?
     private var lastPeaksCount = -1
+
+    // Island illustration rotation: the last pushed state (kept
+    // whole so a rotation tick can re-push it with only
+    // frameIndex changed) and the task driving the ticks.
+    private var lastState: MusicActivityAttributes.ContentState?
+    private var lastStaleDate: Date?
+    private var rotationIndex = Int.random(in: 1...50)
+    private var rotationTask: Task<Void, Never>?
 
     func sync(track: DirectTrack?, isPlaying: Bool, elapsed: Double, duration: Double) {
         guard Self.isEnabled else {
@@ -85,7 +101,7 @@ final class LiveActivityController {
             frozenElapsed: elapsed,
             duration: dur,
             peaks: peaks,
-            frameIndex: 0
+            frameIndex: rotationIndex
         )
         let stale = (isPlaying ? startedAt : Date()).addingTimeInterval(dur + 300)
 
@@ -97,6 +113,9 @@ final class LiveActivityController {
             }
             remember(videoId: track.videoId, isPlaying: isPlaying,
                      startedAt: startedAt, peaksCount: peaks.count)
+            lastState = state
+            lastStaleDate = stale
+            startRotation()
             Task { await activity.update(ActivityContent(state: state, staleDate: stale)) }
         } else {
             do {
@@ -107,6 +126,9 @@ final class LiveActivityController {
                 )
                 remember(videoId: track.videoId, isPlaying: isPlaying,
                          startedAt: startedAt, peaksCount: peaks.count)
+                lastState = state
+                lastStaleDate = stale
+                startRotation()
             } catch {
                 // Live Activities unavailable (disabled by the user
                 // or unsupported): stay silent, playback is unaffected.
@@ -116,6 +138,9 @@ final class LiveActivityController {
     }
 
     func end() {
+        stopRotation()
+        lastState = nil
+        lastStaleDate = nil
         lastVideoId = nil
         lastIsPlaying = nil
         lastStartedAt = nil
@@ -133,6 +158,60 @@ final class LiveActivityController {
         for act in Activity<MusicActivityAttributes>.activities {
             Task { await act.end(nil, dismissalPolicy: .immediate) }
         }
+    }
+
+    // MARK: - Island illustration rotation
+
+    /// Starts the rotation timer if it is not already running.
+    /// The loop lives exactly as long as the activity: end() (and
+    /// endAllActivities(), via end()) cancels it. It deliberately
+    /// ignores isPlaying - the rotation runs while paused too.
+    private func startRotation() {
+        guard rotationTask == nil, activity != nil else { return }
+        rotationTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let delay = Double.random(in: 5...15)
+                do {
+                    try await Task.sleep(for: .seconds(delay))
+                } catch {
+                    return // cancelled
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.advanceRotation()
+            }
+        }
+    }
+
+    private func stopRotation() {
+        rotationTask?.cancel()
+        rotationTask = nil
+    }
+
+    /// Picks the next illustration (random, never the current
+    /// one) and re-pushes the last state with only frameIndex
+    /// changed, so a tick cannot clobber a track or play-state
+    /// change - and those pushes, built from rotationIndex,
+    /// keep the current image in turn.
+    private func advanceRotation() {
+        guard let activity, var state = lastState else { return }
+        var next = rotationIndex
+        while next == rotationIndex {
+            next = Int.random(in: 1...50)
+        }
+        rotationIndex = next
+        state.frameIndex = next
+        lastState = state
+        // While playing the stale date rides on startedAt and
+        // stays valid; while paused it was anchored to the push
+        // time, so re-anchor it or a long pause would go stale.
+        let stale: Date
+        if state.isPlaying, let lastStaleDate {
+            stale = lastStaleDate
+        } else {
+            stale = Date().addingTimeInterval(state.duration + 300)
+            lastStaleDate = stale
+        }
+        Task { await activity.update(ActivityContent(state: state, staleDate: stale)) }
     }
 
     private func remember(videoId: String, isPlaying: Bool, startedAt: Date, peaksCount: Int) {

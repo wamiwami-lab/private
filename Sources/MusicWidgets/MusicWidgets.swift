@@ -42,11 +42,11 @@ struct MusicLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                YachiyoView(state: context.state, size: 22)
+                RotationImageView(state: context.state, size: 22)
             } compactTrailing: {
                 MiniWaveform(state: context.state)
             } minimal: {
-                YachiyoView(state: context.state, size: 20)
+                RotationImageView(state: context.state, size: 30)
             }
         }
     }
@@ -54,10 +54,12 @@ struct MusicLiveActivity: Widget {
 
 // MARK: - Pixel Yachiyo
 
-/// The pixel-art Yachiyo for the island regions (expanded
-/// leading, compact leading, minimal) and the lock screen's
-/// header row. While playing she shows the first animfx frame
-/// as a still: the single-cell glyph window that used to
+/// The pixel-art Yachiyo for the expanded island's leading
+/// region and the lock screen's header row. (The compact
+/// leading and minimal regions show the rotating illustration
+/// instead - see RotationImageView.) While playing she shows
+/// the first animfx frame as a still: the single-cell glyph
+/// window that used to
 /// animate these slots never rendered on device (frozen on
 /// the lock screen, invisible or collapsed to white blocks in
 /// the island), so the animated flipbook lives only in
@@ -87,6 +89,29 @@ struct YachiyoView: View {
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// The rotating Yachiyo illustration for the island's compact
+/// leading and minimal regions: one of the 50 rot-XX imagesets
+/// bundled in this extension's asset catalog (materialized by
+/// Tools/render_icon.swift from Fonts/rotation-assets-*.b64
+/// before XcodeGen runs). `state.frameIndex` picks the image;
+/// the app advances it at random every 5-15 s for as long as
+/// the activity lives, playing or paused. 0 means "no pick
+/// yet" and shows rot-01, as does any out-of-range value. The
+/// illustrations sit on black, which is exactly the island's
+/// background, so the square edges disappear there.
+struct RotationImageView: View {
+    let state: MusicActivityAttributes.ContentState
+    let size: CGFloat
+
+    var body: some View {
+        let index = (1...50).contains(state.frameIndex) ? state.frameIndex : 1
+        Image(String(format: "rot-%02d", index))
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
     }
 }
 

@@ -6,12 +6,15 @@ import AppKit
 //   swift Tools/render_icon.swift
 // The PNG is a build artifact and is intentionally not committed.
 //
-// This script also materializes the Live Activity mask font (see the
-// bottom of the file): only the base64 text Fonts/YachiyoMask.b64 is
-// committed, and the decoded .ttf must exist before XcodeGen runs
-// because project.yml bundles it as a widget-extension resource. It
-// lives here rather than in a workflow step because the integration
-// used to push this repo cannot modify .github/workflows files.
+// This script also materializes two widget-extension payloads from
+// their committed base64 forms (see the bottom of the file): the
+// Live Activity mask font (Fonts/YachiyoMask.b64, decoded to the
+// .ttf project.yml bundles as a resource) and the Dynamic Island
+// rotation images (Fonts/rotation-assets-*.b64, a split base64
+// tar.gz of the widget's Assets.xcassets). Both must exist before
+// XcodeGen runs. They live here rather than in a workflow step
+// because the integration used to push this repo cannot modify
+// .github/workflows files.
 
 let size = 1024
 let out = CommandLine.arguments.count > 1
@@ -87,5 +90,62 @@ do {
 } catch {
     FileHandle.standardError.write(
         "mask font decode failed: \(error)\n".data(using: .utf8)!)
+    exit(1)
+}
+
+// Materialize the Dynamic Island rotation images the same way:
+// the widget's Assets.xcassets (50 rot-XX imagesets) is committed
+// as a tar.gz, base64-encoded and split across
+// Fonts/rotation-assets-1.b64, -2.b64, ... because the push
+// pipeline is text-only. Join the chunks in numeric order, decode,
+// and untar into Sources/MusicWidgets/ so the catalog exists
+// before XcodeGen runs.
+let assetsDirPath = "Sources/MusicWidgets"
+let assetsOutPath = "\(assetsDirPath)/Assets.xcassets"
+do {
+    let fm = FileManager.default
+    let chunkNames = try fm.contentsOfDirectory(atPath: "Fonts")
+        .filter { $0.hasPrefix("rotation-assets-") && $0.hasSuffix(".b64") }
+        .sorted { a, b in
+            let na = Int(a.dropFirst("rotation-assets-".count).dropLast(4)) ?? 0
+            let nb = Int(b.dropFirst("rotation-assets-".count).dropLast(4)) ?? 0
+            return na < nb
+        }
+    guard !chunkNames.isEmpty else {
+        FileHandle.standardError.write(
+            "no rotation-assets chunks in Fonts/\n".data(using: .utf8)!)
+        exit(1)
+    }
+    var b64Text = ""
+    for name in chunkNames {
+        b64Text += try String(contentsOfFile: "Fonts/\(name)", encoding: .utf8)
+    }
+    guard let tarData = Data(base64Encoded:
+        b64Text.filter { !$0.isWhitespace }) else {
+        FileHandle.standardError.write(
+            "failed to base64-decode rotation-assets chunks\n".data(using: .utf8)!)
+        exit(1)
+    }
+    let tmpPath = "\(assetsDirPath)/.rotation-assets.tar.gz"
+    try tarData.write(to: URL(fileURLWithPath: tmpPath))
+    defer { try? fm.removeItem(atPath: tmpPath) }
+    // A stale catalog from an earlier run would survive a plain
+    // untar if an imageset was ever dropped; start clean.
+    try? fm.removeItem(atPath: assetsOutPath)
+    let tar = Process()
+    tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+    tar.arguments = ["-xzf", tmpPath, "-C", assetsDirPath]
+    try tar.run()
+    tar.waitUntilExit()
+    guard tar.terminationStatus == 0,
+          fm.fileExists(atPath: assetsOutPath) else {
+        FileHandle.standardError.write(
+            "rotation-assets untar failed\n".data(using: .utf8)!)
+        exit(1)
+    }
+    print("wrote \(assetsOutPath)")
+} catch {
+    FileHandle.standardError.write(
+        "rotation assets decode failed: \(error)\n".data(using: .utf8)!)
     exit(1)
 }

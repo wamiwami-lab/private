@@ -22,12 +22,16 @@ struct MusicActivityAttributes: ActivityAttributes {
         /// Whole-track waveform peaks, 0...255 (240 values from the
         /// relay; empty until the fetch lands).
         var peaks: [Int]
-        /// Legacy field, kept so the payload shape is unchanged.
-        /// It selected the animfx frame back when the app drove the
-        /// animation with pushed updates; the widget now animates
-        /// on its own via the timer-text mask hack (see AnimMaskView
-        /// in the widget target) and ignores this. The app always
-        /// sends 0.
+        /// Dynamic Island rotation image index (1...50): the
+        /// widget's compact leading and minimal regions show the
+        /// matching rot-XX imageset from their asset catalog. The
+        /// app re-picks it at random every 5-15 s for as long as
+        /// the activity lives (playing or paused), never repeating
+        /// the current value. 0 means "no pick yet" and the widget
+        /// treats it as 1 (rot-01). The field itself is older - it
+        /// selected the animfx frame back when the app drove the
+        /// animation with pushed updates - and is reused so the
+        /// payload shape stays unchanged.
         var frameIndex: Int
 
         /// Playback position at `date`.
