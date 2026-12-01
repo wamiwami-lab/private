@@ -24,7 +24,8 @@ struct MusicActivityAttributes: ActivityAttributes {
         var peaks: [Int]
         /// Dynamic Island rotation image index (1...50): the
         /// widget's compact leading and minimal regions show the
-        /// matching rot-XX imageset from their asset catalog. The
+        /// matching illustration from the widget's bundled
+        /// base64 text resources (rotation-img-*.txt). The
         /// app re-picks it at random every 5-15 s for as long as
         /// the activity lives (playing or paused), never repeating
         /// the current value. 0 means "no pick yet" and the widget

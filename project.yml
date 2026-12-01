@@ -67,9 +67,14 @@ targets:
     sources:
       - path: Sources/MusicWidgets
         excludes:
-          # Bundled via the explicit resources entry below, not
-          # as a source-folder member.
+          # Bundled via the explicit resources entries below, not
+          # as source-folder members.
           - YachiyoMask.ttf
+          - rotation-img-1.txt
+          - rotation-img-2.txt
+          - rotation-img-3.txt
+          - rotation-img-4.txt
+          - rotation-img-5.txt
       # Live Activity flipbook mask font. No .ttf binary is
       # committed (the push pipeline is text-only): CI decodes
       # Fonts/YachiyoMask.b64 into this path BEFORE running
@@ -79,6 +84,22 @@ targets:
       # without that decode step fails on this missing path -
       # decode the .b64 first.
       - path: Sources/MusicWidgets/YachiyoMask.ttf
+        buildPhase: resources
+      # Dynamic Island rotation illustrations: 50 PNGs as base64
+      # text (ten per file, in order), decoded at runtime by
+      # RotationSprites in the widget target. Plain resources,
+      # like the mask font above: the asset-catalog route
+      # rendered empty on device, so the images no longer go
+      # through actool or XcodeGen's catalog handling.
+      - path: Sources/MusicWidgets/rotation-img-1.txt
+        buildPhase: resources
+      - path: Sources/MusicWidgets/rotation-img-2.txt
+        buildPhase: resources
+      - path: Sources/MusicWidgets/rotation-img-3.txt
+        buildPhase: resources
+      - path: Sources/MusicWidgets/rotation-img-4.txt
+        buildPhase: resources
+      - path: Sources/MusicWidgets/rotation-img-5.txt
         buildPhase: resources
       - Sources/Shared
     info:

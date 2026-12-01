@@ -93,25 +93,64 @@ struct YachiyoView: View {
 }
 
 /// The rotating Yachiyo illustration for the island's compact
-/// leading and minimal regions: one of the 50 rot-XX imagesets
-/// bundled in this extension's asset catalog (materialized by
-/// Tools/render_icon.swift from Fonts/rotation-assets-*.b64
-/// before XcodeGen runs). `state.frameIndex` picks the image;
-/// the app advances it at random every 5-15 s for as long as
-/// the activity lives, playing or paused. 0 means "no pick
-/// yet" and shows rot-01, as does any out-of-range value. The
+/// leading and minimal regions: one of 50 illustrations bundled
+/// in this extension as base64 PNG text resources
+/// (rotation-img-1.txt ... -5.txt, ten images per file, in
+/// order). `state.frameIndex` picks the image; the app advances
+/// it at random every 5-15 s for as long as the activity lives,
+/// playing or paused. 0 means "no pick yet" and shows the
+/// first image, as does any out-of-range value. The
 /// illustrations sit on black, which is exactly the island's
 /// background, so the square edges disappear there.
+///
+/// The images ride as plain text resources - the same route
+/// the mask font takes - because the asset-catalog version of
+/// this view rendered empty on device: the catalog restored by
+/// Tools/render_icon.swift never reached this extension's
+/// bundle in the CI build.
 struct RotationImageView: View {
     let state: MusicActivityAttributes.ContentState
     let size: CGFloat
 
     var body: some View {
         let index = (1...50).contains(state.frameIndex) ? state.frameIndex : 1
-        Image(String(format: "rot-%02d", index))
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
+        Group {
+            if let image = RotationSprites.image(index: index) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Decodes the bundled rotation illustrations on demand.
+/// File N holds images (N-1)*10+1 ... N*10, one base64 PNG
+/// per line. Decoded images are cached for the life of this
+/// (short-lived) extension process.
+enum RotationSprites {
+    private static var cache: [Int: UIImage] = [:]
+
+    static func image(index: Int) -> UIImage? {
+        if let cached = cache[index] { return cached }
+        let file = (index - 1) / 10 + 1
+        let line = (index - 1) % 10
+        guard let url = Bundle.main.url(
+                forResource: "rotation-img-\(file)", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return nil
+        }
+        let lines = text.split(separator: "\n")
+        guard line < lines.count,
+              let data = Data(base64Encoded: String(lines[line])),
+              let image = UIImage(data: data) else {
+            return nil
+        }
+        cache[index] = image
+        return image
     }
 }
 
