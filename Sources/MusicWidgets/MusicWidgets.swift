@@ -132,7 +132,9 @@ struct RotationImageView: View {
 /// per line. Decoded images are cached for the life of this
 /// (short-lived) extension process.
 enum RotationSprites {
-    private static var cache: [Int: UIImage] = [:]
+    // Benign cache (worst case: a duplicate decode), hence
+    // nonisolated(unsafe) under Swift 6 concurrency checking.
+    nonisolated(unsafe) private static var cache: [Int: UIImage] = [:]
 
     static func image(index: Int) -> UIImage? {
         if let cached = cache[index] { return cached }
