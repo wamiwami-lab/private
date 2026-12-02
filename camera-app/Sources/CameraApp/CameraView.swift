@@ -5,7 +5,7 @@ struct CameraView: View {
     var switchToHistory: () -> Void
 
     @StateObject private var camera = CameraManager()
-    @State private var editorImage: UIImage?
+    @State private var editorSeed: EditorSeed?
     @State private var pickerItem: PhotosPickerItem?
 
     var body: some View {
@@ -29,7 +29,7 @@ struct CameraView: View {
 
                     Button {
                         if let image = camera.captureStill() {
-                            editorImage = image
+                            editorSeed = EditorSeed(image: image)
                         }
                     } label: {
                         Circle()
@@ -69,15 +69,12 @@ struct CameraView: View {
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self),
                    let image = UIImage(data: data) {
-                    editorImage = image.normalizedOrientation()
+                    editorSeed = EditorSeed(image: image.normalizedOrientation())
                 }
                 pickerItem = nil
             }
         }
-        .fullScreenCover(item: Binding(
-            get: { editorImage.map { EditorSeed(image: $0) } },
-            set: { editorImage = $0?.image }
-        )) { seed in
+        .fullScreenCover(item: $editorSeed) { seed in
             EditorView(image: seed.image) {
                 switchToHistory()
             }

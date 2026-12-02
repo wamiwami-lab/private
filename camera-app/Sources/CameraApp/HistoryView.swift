@@ -88,10 +88,12 @@ struct HistoryView: View {
     }
 
     private func statusBadge(_ status: String) -> some View {
-        let (label, color): (String, Color) = switch status {
-        case "answered": ("回答済み", .green)
-        case "failed": ("失敗", .red)
-        default: ("回答待ち", .orange)
+        let label: String
+        let color: Color
+        switch status {
+        case "answered": label = "回答済み"; color = .green
+        case "failed": label = "失敗"; color = .red
+        default: label = "回答待ち"; color = .orange
         }
         return Text(label)
             .font(.caption.bold())

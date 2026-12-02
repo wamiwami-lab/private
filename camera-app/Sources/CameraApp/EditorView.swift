@@ -74,6 +74,7 @@ struct EditorView: View {
                     Rectangle()
                         .stroke(Color.teal, lineWidth: 2)
                         .frame(width: cropRect.width, height: cropRect.height)
+                        .contentShape(Rectangle())
                         .position(x: cropRect.midX, y: cropRect.midY)
                         .gesture(moveGesture(imageRect: imageRect))
 
