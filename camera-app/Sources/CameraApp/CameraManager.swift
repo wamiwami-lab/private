@@ -54,7 +54,8 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func stop() {
-        sessionQueue.async { [session] in
+        let session = self.session
+        sessionQueue.async {
             if session.isRunning { session.stopRunning() }
         }
         isRunning = false
@@ -63,8 +64,16 @@ final class CameraManager: NSObject, ObservableObject {
     private func configureAndStart() {
         if !configured {
             configured = true
-            sessionQueue.async { [self] in
-                configureSession()
+            let session = self.session
+            let output = self.videoOutput
+            let delegate = self
+            sessionQueue.async {
+                let error = Self.configure(session: session, output: output, delegate: delegate)
+                if let error {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.errorMessage = error
+                    }
+                }
             }
         }
         sessionQueue.async { [session] in
@@ -73,7 +82,12 @@ final class CameraManager: NSObject, ObservableObject {
         isRunning = true
     }
 
-    private func configureSession() {
+    /// Runs on the session queue. Returns an error message on failure.
+    nonisolated private static func configure(
+        session: AVCaptureSession,
+        output: AVCaptureVideoDataOutput,
+        delegate: AVCaptureVideoDataOutputSampleBufferDelegate
+    ) -> String? {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
 
@@ -89,26 +103,26 @@ final class CameraManager: NSObject, ObservableObject {
                                                    position: .back),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
-            Task { @MainActor in
-                self.errorMessage = "カメラを初期化できませんでした。"
-            }
-            return
+            return "カメラを初期化できませんでした。"
         }
         session.addInput(input)
 
-        videoOutput.videoSettings = [
+        output.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
         ]
-        videoOutput.alwaysDiscardsLateVideoFrames = true
-        videoOutput.setSampleBufferDelegate(self, queue: DispatchQueue(label: "camera.frames"))
-        guard session.canAddOutput(videoOutput) else { return }
-        session.addOutput(videoOutput)
+        output.alwaysDiscardsLateVideoFrames = true
+        output.setSampleBufferDelegate(delegate, queue: DispatchQueue(label: "camera.frames"))
+        guard session.canAddOutput(output) else {
+            return "カメラを初期化できませんでした。"
+        }
+        session.addOutput(output)
 
         // The app is portrait-locked; rotate frames to portrait.
-        if let connection = videoOutput.connection(with: .video),
+        if let connection = output.connection(with: .video),
            connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
         }
+        return nil
     }
 
     /// Grab the latest video frame as a still image. Silent by design.

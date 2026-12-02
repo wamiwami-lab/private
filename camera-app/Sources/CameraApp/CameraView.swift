@@ -69,7 +69,7 @@ struct CameraView: View {
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self),
                    let image = UIImage(data: data) {
-                    editorImage = image
+                    editorImage = image.normalizedOrientation()
                 }
                 pickerItem = nil
             }

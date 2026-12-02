@@ -1,6 +1,18 @@
 import UIKit
 
 extension UIImage {
+    /// Bake any EXIF orientation into the pixels (library photos may carry
+    /// orientation metadata; the crop math works in raw pixel space).
+    func normalizedOrientation() -> UIImage {
+        if imageOrientation == .up { return self }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { _ in
+            draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
     /// Rotate by quarter turns (0...3, clockwise) at scale 1 (no resampling
     /// beyond the rotation itself).
     func rotated(quarterTurns: Int) -> UIImage {
