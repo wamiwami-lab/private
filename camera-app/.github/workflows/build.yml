@@ -1,0 +1,62 @@
+name: Build unsigned IPA
+
+# Builds the app on a macOS runner WITHOUT any signing identity and packages
+# the .app into an unsigned .ipa (Payload layout). Install via SideStore /
+# AltStore (free Apple ID, 7-day resign) like the music app.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls /Applications | grep -i xcode || true
+          NEWEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          echo "Selecting $NEWEST"
+          sudo xcode-select -s "$NEWEST/Contents/Developer"
+          xcodebuild -version
+          swift --version
+
+      - name: Render app icon
+        run: swift Tools/render_icon.swift
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build (unsigned, generic iOS device)
+        run: |
+          xcodebuild \
+            -project CameraApp.xcodeproj \
+            -scheme CameraApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            clean build
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find build -name 'CameraApp.app' -type d | head -1)
+          echo "Packaging $APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -r CameraApp-unsigned.ipa Payload
+          ls -lh CameraApp-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CameraApp-unsigned-ipa
+          path: CameraApp-unsigned.ipa
