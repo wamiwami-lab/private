@@ -74,6 +74,26 @@ final class RelayClient: Sendable {
         return (root["title"]?.string ?? "", tracks)
     }
 
+    /// Radio continuation for one seed track from the relay's
+    /// /radio (YouTube Music's "start radio" mix). The response
+    /// shape matches /playlist, so tracks decode as DirectTrack;
+    /// the relay already removed the seed itself. Returns [] on
+    /// any failure — this is a background queue enrichment, so
+    /// the caller just plays the original queue out.
+    func radio(seedVideoId: String) async -> [DirectTrack] {
+        var comps = URLComponents(string: baseURL + "/radio")
+        comps?.queryItems = [URLQueryItem(name: "videoId", value: seedVideoId)]
+        guard let url = comps?.url else { return [] }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let raw = try? JSONSerialization.jsonObject(with: data)
+        else { return [] }
+        let root = JSONValue.from(raw)
+        return (root["tracks"]?.array ?? []).compactMap { DirectTrack(relayJSON: $0) }
+    }
+
     /// Whole-track waveform peaks from the relay (240 values,
     /// 0...255), for the Live Activity's Dynamic Island waveform.
     /// The first call for an uncached track makes the relay download

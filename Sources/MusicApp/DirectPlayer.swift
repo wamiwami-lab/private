@@ -157,6 +157,26 @@ final class DirectPlayer: ObservableObject {
         await startCurrent()
     }
 
+    /// Append tracks to the end of the queue (radio continuation
+    /// for a home-shelf tap). `expectedIds` is the queue's videoId
+    /// list captured when the radio fetch started; if the queue
+    /// has been replaced since (the user started another list),
+    /// the append is dropped so a stale radio never lands in a
+    /// new queue. Tracks already queued are skipped. New entries
+    /// join the end of the play order in radio order — with
+    /// shuffle on, the radio mix is already a generated order,
+    /// so no second shuffle is applied.
+    func appendToQueue(_ newTracks: [DirectTrack], ifQueueMatches expectedIds: [String]) {
+        guard queue.map(\.videoId) == expectedIds else { return }
+        let existing = Set(queue.map(\.videoId))
+        let fresh = newTracks.filter { !existing.contains($0.videoId) }
+        guard !fresh.isEmpty else { return }
+        let start = queue.count
+        queue.append(contentsOf: fresh)
+        playOrder.append(contentsOf: Array(start..<(start + fresh.count)))
+        prefetchNext()
+    }
+
     /// Jump to a queue position (the direct queue view's row tap).
     func playAt(queueIndex: Int) async {
         guard queue.indices.contains(queueIndex) else { return }

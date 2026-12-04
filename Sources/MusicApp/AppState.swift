@@ -178,6 +178,21 @@ final class AppState: ObservableObject {
         await direct.play(tracks: tracks, index: index)
     }
 
+    /// Radio continuation for a home-shelf tap: fetch the tapped
+    /// track's radio mix from the relay and append whatever is not
+    /// already queued, so playback continues past the shelf's
+    /// fixed item list the way YouTube Music's radio does. Runs
+    /// detached after playback has started and never blocks it;
+    /// failures are silent. If the queue was replaced while the
+    /// fetch was in flight, the append is dropped (see
+    /// DirectPlayer.appendToQueue).
+    func extendQueueWithRadio(seed: DirectTrack, queueSnapshot: [DirectTrack]) {
+        Task {
+            let radio = await relay.radio(seedVideoId: seed.videoId)
+            direct.appendToQueue(radio, ifQueueMatches: queueSnapshot.map(\.videoId))
+        }
+    }
+
     /// Start a whole playlist in shuffle mode (the playlist screen's
     /// shuffle button).
     func playPlaylistShuffled(_ playlist: MAPlaylist) async {

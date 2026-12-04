@@ -207,7 +207,11 @@ struct HomeShelfRow: View {
     /// exist as YouTube video ids, so they always go through the
     /// direct route (the same entry point relay search results
     /// use); on the MA route, stop MA playback first so the two
-    /// routes never sound at once.
+    /// routes never sound at once. Once playback is under way, the
+    /// tapped track's radio mix is fetched in the background and
+    /// appended to the queue, so the music continues past the
+    /// shelf's fixed list with related (often unheard) tracks
+    /// instead of ending with the user's existing songs.
     private func play(_ item: HomeShelfItem) {
         let tracks = shelf.playableTracks
         guard let track = item.directTrack,
@@ -215,6 +219,7 @@ struct HomeShelfRow: View {
         Task {
             if !state.directMode { await state.stop() }
             await state.playDirectList(tracks, index: index)
+            state.extendQueueWithRadio(seed: track, queueSnapshot: tracks)
         }
     }
 }
