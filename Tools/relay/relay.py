@@ -40,7 +40,7 @@ Remix generation runs one track at a time on a background worker
 thread, so playback endpoints are never blocked by it. Jobs persist
 in remix/jobs.json; a job left "running" by a restart returns to
 "queued". The actual audio work is delegated to an external
-pipeline command (see _remix_command): REMIX_COMMAND template, or
+pipeline command (see _remix_plan): REMIX_COMMAND template, or
 ~/server/remix-pipeline/run.sh when present. Without a pipeline the
 job fails with 生成パイプラインが未配置です and can be retried later.
 
@@ -625,6 +625,11 @@ def radio_data(video_id):
 #            polled while the pipeline runs)
 #   result:  <workdir>/result.json {"ok": bool, "error": "..."}
 #            (optional when the exit code is 0 and output exists)
+# The deployed フェーズ2 pipeline (~/server/remix/pipeline/
+# pipeline.py, flags CLI, status.json/result.json/error.json under
+# ~/server/remix/cache/<videoId>/, output <videoId>-remix.mp3) is
+# also recognised directly when no REMIX_COMMAND / run.sh is set,
+# so the queue works with it without a wrapper script.
 # A missing pipeline fails the job with 生成パイプラインが未配置です;
 # the job stays retryable, so installing the pipeline later and
 # tapping retry (or re-saving) is enough.
@@ -779,8 +784,30 @@ def _remix_update(video_id, **fields):
         _remix_persist_locked()
 
 
-def _remix_command(video_id, title, artist, input_path, output_path, workdir):
-    """Build the pipeline argv, or None when no pipeline is installed."""
+_REMIX_STAGE_LABELS = {
+    "setup": "準備中", "separate": "ステム分離中", "analyze": "解析中",
+    "transcribe": "歌詞の文字起こし中", "lyrics_arrange": "構成作成中",
+    "stretch": "テンポ調整中", "render": "レンダリング中",
+    "master": "マスタリング中", "measure": "測定中", "done": "完了",
+}
+
+
+def _remix_plan(video_id, title, artist, input_path, workdir):
+    """Resolve how to run the pipeline, or None when none is installed.
+
+    Returns {argv, cwd, env, output, progress, result, error} where
+    progress/result/error are candidate JSON paths (first readable
+    wins). Priority: $REMIX_COMMAND template, a run.sh wrapper, then
+    the deployed フェーズ2 pipeline CLI.
+    """
+    output_path = os.path.join(workdir, "output.mp3")
+    generic = {
+        "cwd": workdir, "env": None, "output": output_path,
+        "progress": [os.path.join(workdir, "progress.json"),
+                     os.path.join(workdir, "status.json")],
+        "result": [os.path.join(workdir, "result.json")],
+        "error": [os.path.join(workdir, "error.json")],
+    }
     values = {
         "videoId": video_id, "title": title, "artist": artist,
         "input": input_path, "output": output_path, "workdir": workdir,
@@ -797,15 +824,47 @@ def _remix_command(video_id, title, artist, input_path, output_path, workdir):
             argv.append(token)
         if not used:
             argv += [video_id, title, artist, input_path, output_path, workdir]
-        return argv
+        return dict(generic, argv=argv)
     candidates = [
         os.path.expanduser("~/server/remix-pipeline/run.sh"),
         os.path.join(os.path.dirname(BASE), "remix-pipeline", "run.sh"),
     ]
     for cand in candidates:
         if os.path.isfile(cand):
-            return [cand, video_id, title, artist,
-                    input_path, output_path, workdir]
+            return dict(generic, argv=[cand, video_id, title, artist,
+                                       input_path, output_path, workdir])
+    # フェーズ2 pipeline as deployed on the K70 (see
+    # ~/workspace/app-dev/remix-pipeline/README.md): flags CLI,
+    # per-track cache with status/result/error JSON, output named
+    # <videoId>-remix.mp3 in --out-dir.
+    remix_home = os.environ.get("REMIX_PIPELINE_HOME") or os.path.expanduser(
+        "~/server/remix")
+    pipeline_py = os.path.join(remix_home, "pipeline", "pipeline.py")
+    if os.path.isfile(pipeline_py):
+        python = os.path.join(remix_home, ".venv", "bin", "python")
+        if not os.path.isfile(python):
+            python = "python3"
+        cache_dir = os.path.join(remix_home, "cache", video_id)
+        argv = []
+        if shutil.which("nice"):
+            argv += ["nice", "-n", "10"]
+        argv += [
+            python, pipeline_py,
+            "--input", input_path,
+            "--video-id", video_id,
+            "--title", title,
+            "--artist", artist,
+            "--cache-root", os.path.join(remix_home, "cache"),
+            "--out-dir", workdir,
+        ]
+        env = dict(os.environ, OMP_NUM_THREADS="2")
+        return {
+            "argv": argv, "cwd": remix_home, "env": env,
+            "output": os.path.join(workdir, video_id + "-remix.mp3"),
+            "progress": [os.path.join(cache_dir, "status.json")],
+            "result": [os.path.join(cache_dir, "result.json")],
+            "error": [os.path.join(cache_dir, "error.json")],
+        }
     return None
 
 
@@ -827,22 +886,27 @@ def _remix_run_job(job):
                       error="音源の取得に失敗しました: %s" % exc,
                       finishedAt=time.time())
         return
-    output_path = os.path.join(workdir, "output.mp3")
-    argv = _remix_command(
-        video_id, job.get("title", ""), job.get("artist", ""),
-        input_path, output_path, workdir,
-    )
-    if argv is None:
+    plan = _remix_plan(video_id, job.get("title", ""), job.get("artist", ""),
+                       input_path, workdir)
+    if plan is None:
         _remix_update(video_id, state="failed", stage="",
                       error="生成パイプラインが未配置です",
                       finishedAt=time.time())
         return
+    output_path = plan["output"]
+    try:
+        os.remove(output_path)
+    except OSError:
+        pass
     _remix_update(video_id, stage="生成中")
     log_path = os.path.join(workdir, "pipeline.log")
+    started = time.time()
     try:
         with open(log_path, "wb") as log:
-            proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT)
-            deadline = time.time() + REMIX_TIMEOUT
+            proc = subprocess.Popen(
+                plan["argv"], cwd=plan["cwd"], env=plan["env"],
+                stdout=log, stderr=subprocess.STDOUT)
+            deadline = started + REMIX_TIMEOUT
             last_stage = None
             while proc.poll() is None:
                 if time.time() > deadline:
@@ -853,15 +917,21 @@ def _remix_run_job(job):
                         error="生成がタイムアウトしました",
                         finishedAt=time.time())
                     return
-                try:
-                    with open(os.path.join(workdir, "progress.json"),
-                              encoding="utf-8") as fh:
-                        stage = json.load(fh).get("stage")
-                    if stage and stage != last_stage:
-                        last_stage = stage
-                        _remix_update(video_id, stage=str(stage))
-                except (OSError, ValueError):
-                    pass
+                for progress_path in plan["progress"]:
+                    try:
+                        # Ignore a previous run's leftover status.
+                        if os.path.getmtime(progress_path) < started - 1:
+                            continue
+                        with open(progress_path, encoding="utf-8") as fh:
+                            stage = json.load(fh).get("stage")
+                    except (OSError, ValueError):
+                        continue
+                    if stage:
+                        stage = _REMIX_STAGE_LABELS.get(str(stage), str(stage))
+                        if stage != last_stage:
+                            last_stage = stage
+                            _remix_update(video_id, stage=stage)
+                    break
                 time.sleep(1)
             returncode = proc.returncode
     except OSError as exc:
@@ -869,25 +939,38 @@ def _remix_run_job(job):
                       error="生成パイプラインを起動できません: %s" % exc,
                       finishedAt=time.time())
         return
-    result = {}
-    try:
-        with open(os.path.join(workdir, "result.json"), encoding="utf-8") as fh:
-            result = json.load(fh)
-    except (OSError, ValueError):
-        result = {}
-    ok = result.get("ok")
-    if ok is None:
-        ok = returncode == 0 and os.path.isfile(output_path)
-    if ok and os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
+
+    def _read_json(paths):
+        for path in paths:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    data = json.load(fh)
+                if isinstance(data, dict):
+                    return data
+            except (OSError, ValueError):
+                continue
+        return {}
+
+    result = _read_json(plan["result"])
+    error_info = _read_json(plan["error"])
+    has_output = os.path.isfile(output_path) and os.path.getsize(output_path) > 0
+    if returncode == 0 and has_output and result.get("ok") is not False:
         tmp = _remix_file(video_id) + ".part"
         shutil.copyfile(output_path, tmp)
         os.replace(tmp, _remix_file(video_id))
         _remix_update(video_id, state="done", stage="完了", error=None,
                       finishedAt=time.time())
     else:
-        error = result.get("error") or (
-            "生成に失敗しました（終了コード %s）" % returncode
+        error = (
+            result.get("error")
+            or error_info.get("message")
+            or error_info.get("error")
+            or "生成に失敗しました（終了コード %s）" % returncode
         )
+        stage = error_info.get("stage")
+        if stage:
+            label = _REMIX_STAGE_LABELS.get(str(stage), str(stage))
+            error = "%s: %s" % (label, error)
         _remix_update(video_id, state="failed", stage="",
                       error=str(error), finishedAt=time.time())
 
