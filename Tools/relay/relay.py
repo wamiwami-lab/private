@@ -31,7 +31,10 @@ Endpoints:
                               ドパガキRemix generation job (idempotent;
                               a failed job is re-queued)
   GET /remix/status?v=<id> -> {state: queued|running|done|failed|none,
-                              stage, error, queuedAt, finishedAt, ...}
+                              stage, error, warning, queuedAt,
+                              finishedAt, ...} (warning: measurement
+                              check failures on a done job, else null;
+                              the job stays done and playable)
   GET /remix/list          -> {jobs:[status, ...]} (all known jobs)
   GET /remix/file?v=<id>   -> generated mp3, Range supported
   POST /remix/retry        -> {videoId} re-queue a failed job
@@ -56,6 +59,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -77,7 +81,7 @@ ALLOWED_NETS = [
     ipaddress.ip_network("100.64.0.0/10"),  # tailnet (CGNAT range)
 ]
 
-_locks = {}
+_locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 _ytm = None
 _ytm_guard = threading.Lock()
@@ -116,7 +120,7 @@ def _parse_cookies_txt(path):
     """Parse a Netscape cookies.txt into {name: value} (YouTube only)."""
     cookies = {}
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+        with open(path, encoding="utf-8", errors="ignore") as fh:
             for line in fh:
                 if line.startswith("#") or not line.strip():
                     continue
@@ -330,7 +334,8 @@ def _ytdlp_download(video_id, fmt, stem=None):
         "--",
         "https://www.youtube.com/watch?v=" + video_id,
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    proc = subprocess.run(cmd, check=False, capture_output=True,
+                          text=True, timeout=300)
     if proc.returncode != 0:
         return None
     new = sorted(_files() - before)
@@ -357,7 +362,7 @@ def _transcode_to_flac(src, video_id):
     proc = subprocess.run(
         [FFMPEG, "-y", "-v", "error", "-i", src,
          "-c:a", "flac", "-sample_fmt", "s16", "-f", "flac", tmp],
-        capture_output=True, text=True, timeout=300,
+        check=False, capture_output=True, text=True, timeout=300,
     )
     if proc.returncode != 0 or not os.path.exists(tmp):
         try:
@@ -460,7 +465,7 @@ def waveform_data(video_id):
     cache_path = os.path.join(CACHE, video_id + ".peaks.json")
 
     def _read():
-        with open(cache_path, "r", encoding="utf-8") as fh:
+        with open(cache_path, encoding="utf-8") as fh:
             return json.load(fh)
 
     if os.path.exists(cache_path):
@@ -474,7 +479,7 @@ def waveform_data(video_id):
         proc = subprocess.run(
             [FFMPEG, "-v", "error", "-i", src,
              "-ac", "1", "-ar", str(PEAKS_RATE), "-f", "s16le", "-"],
-            capture_output=True, timeout=300,
+            check=False, capture_output=True, timeout=300,
         )
         if proc.returncode != 0:
             raise RuntimeError("ffmpeg decode failed")
@@ -638,12 +643,15 @@ REMIX_DIR = os.environ.get("REMIX_DIR") or os.path.join(BASE, "remix")
 REMIX_JOBS = os.path.join(REMIX_DIR, "jobs.json")
 REMIX_FILES = os.path.join(REMIX_DIR, "files")
 REMIX_WORK = os.path.join(REMIX_DIR, "work")
-REMIX_TIMEOUT = int(os.environ.get("REMIX_TIMEOUT_SEC", "7200"))
+try:
+    REMIX_TIMEOUT = int(os.environ.get("REMIX_TIMEOUT_SEC", "7200"))
+except ValueError:
+    REMIX_TIMEOUT = 7200
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 _remix_guard = threading.Lock()
 _remix_wake = threading.Condition()
-_remix_jobs = {}  # videoId -> job dict
+_remix_jobs: dict[str, dict] = {}  # videoId -> job dict
 _remix_loaded = False
 
 
@@ -653,6 +661,77 @@ def _valid_video_id(video_id):
 
 def _remix_file(video_id):
     return os.path.join(REMIX_FILES, video_id + ".mp3")
+
+
+def _read_json_file(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _warning_from_measurement(*docs):
+    """Warning text for a done job whose measurement checks failed.
+
+    A measurement failure (LUFS / true peak / dynamics / clipping /
+    silence) does not fail the job: retrying would deterministically
+    reproduce the same audio and the track would never be playable.
+    Instead the failed checks' reasons ride along as ``warning`` so
+    the app can show them next to the playable row. Accepts the
+    pipeline result.json and/or measurement.json shapes (checks at
+    the top level or nested under "measurement"). Returns None when
+    every check passed (or no measurement is available).
+    """
+    reasons = []
+    failed = False
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        warning = doc.get("warning")
+        if isinstance(warning, str) and warning.strip():
+            return warning.strip()
+        if doc.get("all_checks_pass") is False:
+            failed = True
+        checks = doc.get("checks")
+        if not isinstance(checks, list):
+            nested = doc.get("measurement")
+            checks = nested.get("checks") if isinstance(nested, dict) \
+                else None
+        for check in checks or []:
+            if not isinstance(check, dict) or check.get("pass") is not False:
+                continue
+            failed = True
+            reason = check.get("reason") or check.get("name")
+            if reason and str(reason) not in reasons:
+                reasons.append(str(reason))
+    if reasons:
+        return "; ".join(reasons)
+    if failed:
+        return "音質測定で基準を満たしていない項目があります"
+    return None
+
+
+def _remix_measurement_paths(video_id):
+    """Where a finished job's measurement/result JSON may live."""
+    remix_home = os.environ.get("REMIX_PIPELINE_HOME") or os.path.expanduser(
+        "~/server/remix")
+    cache_dir = os.path.join(remix_home, "cache", video_id)
+    workdir = os.path.join(REMIX_WORK, video_id)
+    return [
+        os.path.join(cache_dir, "measurement.json"),
+        os.path.join(cache_dir, "result.json"),
+        os.path.join(workdir, video_id + "-measurement.json"),
+        os.path.join(workdir, "measurement.json"),
+        os.path.join(workdir, "result.json"),
+    ]
+
+
+def _remix_warning_for(video_id, *docs):
+    found = [_read_json_file(path)
+             for path in _remix_measurement_paths(video_id)]
+    return _warning_from_measurement(*(docs + tuple(found)))
 
 
 def _remix_persist_locked():
@@ -678,7 +757,7 @@ def _remix_load():
             return
         _remix_loaded = True
         try:
-            with open(REMIX_JOBS, "r", encoding="utf-8") as fh:
+            with open(REMIX_JOBS, encoding="utf-8") as fh:
                 data = json.load(fh)
             for job in data.get("jobs", []):
                 if isinstance(job, dict) and _valid_video_id(job.get("videoId")):
@@ -690,22 +769,38 @@ def _remix_load():
             if job.get("state") == "running":
                 job["state"] = "queued"
                 job["stage"] = "再起動後に再開待ち"
+                job["warning"] = None
                 changed = True
             elif job.get("state") == "done" and not os.path.exists(
                 _remix_file(job["videoId"])
             ):
                 job["state"] = "failed"
                 job["error"] = "生成ファイルが見つかりません"
+                job["warning"] = None
+                changed = True
+            elif job.get("state") == "done" and "warning" not in job:
+                # Jobs finished before warnings existed: backfill from
+                # the measurement files still on disk.
+                job["warning"] = _remix_warning_for(job["videoId"])
                 changed = True
         if changed:
-            _remix_persist_locked()
+            try:
+                _remix_persist_locked()
+            except OSError:
+                pass  # in-memory state is recovered; next update retries
+        # Recovered queued jobs must wake the worker now, not at its
+        # 30 s poll (startup loads before the worker starts, but a
+        # load triggered later would otherwise stall the queue).
+        with _remix_wake:
+            _remix_wake.notify_all()
 
 
 def _remix_public(job):
     if job is None:
         return {
             "videoId": None, "title": "", "artist": "", "state": "none",
-            "stage": "", "error": None, "queuedAt": None, "finishedAt": None,
+            "stage": "", "error": None, "warning": None,
+            "queuedAt": None, "finishedAt": None,
         }
     return {
         "videoId": job.get("videoId"),
@@ -714,6 +809,7 @@ def _remix_public(job):
         "state": job.get("state", "none"),
         "stage": job.get("stage", ""),
         "error": job.get("error"),
+        "warning": job.get("warning"),
         "queuedAt": job.get("queuedAt"),
         "finishedAt": job.get("finishedAt"),
     }
@@ -743,6 +839,7 @@ def remix_submit(video_id, title, artist):
             "state": "queued",
             "stage": "生成待ち",
             "error": None,
+            "warning": None,
             "queuedAt": time.time(),
             "finishedAt": None,
             "attempts": ((job or {}).get("attempts") or 0) + 1,
@@ -776,6 +873,10 @@ def remix_list():
 
 
 def _remix_update(video_id, **fields):
+    # warning describes a finished job's measurement only; it must
+    # not survive into a re-run or a failure.
+    if fields.get("state") in ("queued", "running", "failed"):
+        fields.setdefault("warning", None)
     with _remix_guard:
         job = _remix_jobs.get(video_id)
         if job is None:
@@ -807,6 +908,9 @@ def _remix_plan(video_id, title, artist, input_path, workdir):
                      os.path.join(workdir, "status.json")],
         "result": [os.path.join(workdir, "result.json")],
         "error": [os.path.join(workdir, "error.json")],
+        "measurement": [os.path.join(workdir, "measurement.json"),
+                        os.path.join(workdir,
+                                     video_id + "-measurement.json")],
     }
     values = {
         "videoId": video_id, "title": title, "artist": artist,
@@ -864,6 +968,10 @@ def _remix_plan(video_id, title, artist, input_path, workdir):
             "progress": [os.path.join(cache_dir, "status.json")],
             "result": [os.path.join(cache_dir, "result.json")],
             "error": [os.path.join(cache_dir, "error.json")],
+            "measurement": [
+                os.path.join(cache_dir, "measurement.json"),
+                os.path.join(workdir, video_id + "-measurement.json"),
+            ],
         }
     return None
 
@@ -894,10 +1002,12 @@ def _remix_run_job(job):
                       finishedAt=time.time())
         return
     output_path = plan["output"]
-    try:
-        os.remove(output_path)
-    except OSError:
-        pass
+    for stale in [output_path] + plan["result"] + plan["error"] \
+            + plan["progress"] + plan.get("measurement", []):
+        try:
+            os.remove(stale)
+        except OSError:
+            pass
     _remix_update(video_id, stage="生成中")
     log_path = os.path.join(workdir, "pipeline.log")
     started = time.time()
@@ -905,12 +1015,16 @@ def _remix_run_job(job):
         with open(log_path, "wb") as log:
             proc = subprocess.Popen(
                 plan["argv"], cwd=plan["cwd"], env=plan["env"],
-                stdout=log, stderr=subprocess.STDOUT)
+                stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=True)
             deadline = started + REMIX_TIMEOUT
             last_stage = None
             while proc.poll() is None:
                 if time.time() > deadline:
-                    proc.kill()
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        proc.kill()
                     proc.wait()
                     _remix_update(
                         video_id, state="failed", stage="",
@@ -958,8 +1072,14 @@ def _remix_run_job(job):
         tmp = _remix_file(video_id) + ".part"
         shutil.copyfile(output_path, tmp)
         os.replace(tmp, _remix_file(video_id))
+        # Measurement failures keep the job done (playable) and ride
+        # along as warning; see _warning_from_measurement.
+        warning = _warning_from_measurement(
+            result,
+            *[_read_json_file(path)
+              for path in plan.get("measurement", [])])
         _remix_update(video_id, state="done", stage="完了", error=None,
-                      finishedAt=time.time())
+                      warning=warning, finishedAt=time.time())
     else:
         error = (
             result.get("error")
@@ -992,13 +1112,19 @@ def _remix_worker():
         try:
             _remix_run_job(job)
         except Exception as exc:  # noqa: BLE001 - never kill the worker
-            _remix_update(job["videoId"], state="failed", stage="",
-                          error="生成中にエラーが発生しました: %s" % exc,
-                          finishedAt=time.time())
+            try:
+                _remix_update(job["videoId"], state="failed", stage="",
+                              error="生成中にエラーが発生しました: %s" % exc,
+                              finishedAt=time.time())
+            except Exception:  # noqa: BLE001 - keep the queue alive
+                pass
 
 
 def start_remix_worker():
-    _remix_load()
+    try:
+        _remix_load()
+    except Exception:  # noqa: BLE001 - playback must start regardless
+        pass
     thread = threading.Thread(target=_remix_worker, daemon=True,
                               name="remix-worker")
     thread.start()
@@ -1057,6 +1183,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not allowed(self.client_address[0]):
+            self.close_connection = True
             return self._error(403, "forbidden")
         parsed = urlparse(self.path)
         try:
@@ -1064,6 +1191,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = 0
         if length <= 0 or length > 65536:
+            self.close_connection = True
             return self._error(400, "bad body")
         try:
             body = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -1097,7 +1225,8 @@ class Handler(BaseHTTPRequestHandler):
         if not _valid_video_id(video_id):
             return self._error(400, "bad v")
         path = _remix_file(video_id)
-        if remix_status(video_id)["state"] != "done" or not os.path.isfile(path):
+        if remix_status(video_id)["state"] != "done" \
+                or not os.path.isfile(path) or os.path.getsize(path) == 0:
             return self._error(404, "remix not ready")
         return self._serve_file(path, "audio/mpeg")
 

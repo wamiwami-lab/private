@@ -145,7 +145,9 @@ final class RelayClient: Sendable {
 
     /// The relay URL the generated remix mp3 is downloaded from.
     func remixFileURL(videoId: String) -> URL? {
-        URL(string: "\(baseURL)/remix/file?v=\(videoId)")
+        var comps = URLComponents(string: baseURL + "/remix/file")
+        comps?.queryItems = [URLQueryItem(name: "v", value: videoId)]
+        return comps?.url
     }
 
     /// Whole-track waveform peaks from the relay (240 values,
@@ -235,6 +237,10 @@ struct RemixJobStatus: Identifiable, Sendable, Equatable {
     /// Human-readable progress stage while queued/running.
     let stage: String
     let error: String?
+    /// Measurement-check failures on a done job (LUFS / true peak /
+    /// dynamics …). The remix is still playable; this is shown as a
+    /// small warning next to the row. Nil when all checks passed.
+    let warning: String?
     let queuedAt: Double?
     let finishedAt: Double?
 
@@ -250,6 +256,8 @@ struct RemixJobStatus: Identifiable, Sendable, Equatable {
         self.state = state
         self.stage = v["stage"]?.string ?? ""
         self.error = v["error"]?.string
+        let warning = v["warning"]?.string
+        self.warning = (warning?.isEmpty == false) ? warning : nil
         self.queuedAt = v["queuedAt"]?.double
         self.finishedAt = v["finishedAt"]?.double
     }

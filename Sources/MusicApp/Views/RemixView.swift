@@ -111,19 +111,34 @@ private struct RemixRow: View {
     private var trailing: some View {
         switch status?.state {
         case "done":
-            if remix.isDownloaded(track) {
-                Image(systemName: "play.circle.fill")
-                    .font(.title2).foregroundStyle(appAccentOn)
-            } else {
-                VStack(spacing: 2) {
-                    ProgressView()
-                    Text("取得中").font(.caption2).foregroundStyle(.secondary)
+            VStack(alignment: .trailing, spacing: 4) {
+                if remix.isDownloaded(track) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.title2).foregroundStyle(appAccentOn)
+                } else {
+                    VStack(spacing: 2) {
+                        ProgressView()
+                        Text("取得中").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                // Measurement checks failed but the remix is still
+                // playable: show why, small, next to the play button.
+                if let warning = status?.warning {
+                    HStack(alignment: .top, spacing: 3) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                        Text(warning)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: 180, alignment: .trailing)
                 }
             }
         case "queued", "running":
             VStack(alignment: .trailing, spacing: 2) {
                 ProgressView()
-                Text(status?.stage.isEmpty == false ? status!.stage : "生成中")
+                Text(status.flatMap { $0.stage.isEmpty ? nil : $0.stage } ?? "生成中")
                     .font(.caption2).foregroundStyle(.secondary)
                     .lineLimit(1)
             }

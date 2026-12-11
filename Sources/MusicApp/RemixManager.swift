@@ -127,7 +127,8 @@ final class RemixManager: ObservableObject {
         defer { isRefreshing = false }
         refreshDownloaded()
         guard let jobs = await relay.remixList() else { return }
-        statuses = Dictionary(uniqueKeysWithValues: jobs.map { ($0.videoId, $0) })
+        statuses = Dictionary(jobs.map { ($0.videoId, $0) },
+                              uniquingKeysWith: { _, new in new })
         for job in jobs where job.state == "done" && !downloaded.contains(job.videoId) {
             await download(videoId: job.videoId)
         }
@@ -142,14 +143,23 @@ final class RemixManager: ObservableObject {
     }
 
     private func download(videoId: String) async {
-        guard let relay, let url = relay.remixFileURL(videoId: videoId),
-              !downloading.contains(videoId)
+        if downloading.contains(videoId) {
+            while downloading.contains(videoId) {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            return
+        }
+        guard let relay, let url = relay.remixFileURL(videoId: videoId)
         else { return }
         downloading.insert(videoId)
         defer { downloading.remove(videoId) }
         do {
             let (tmp, resp) = try await URLSession.shared.download(from: url)
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return }
+            let attrs = try? FileManager.default
+                .attributesOfItem(atPath: tmp.path)
+            guard ((attrs?[.size] as? NSNumber)?.intValue ?? 0) > 0
+            else { return }
             let dest = Self.libraryDirectory()
                 .appendingPathComponent(Self.remixId(for: videoId) + ".mp3")
             try? FileManager.default.removeItem(at: dest)
