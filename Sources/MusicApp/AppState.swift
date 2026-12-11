@@ -10,6 +10,9 @@ final class AppState: ObservableObject {
     let sendspin = SendspinService()
     let relay = RelayClient()
     let direct = DirectPlayer()
+    /// ドパガキRemix generation jobs on the relay + downloaded
+    /// remix files (the remix playlist in the saved tab).
+    let remix = RemixManager()
     /// Dynamic Island Live Activity for the direct route (pixel
     /// Yachiyo + the relay's real waveform peaks).
     let liveActivity = LiveActivityController()
@@ -78,10 +81,15 @@ final class AppState: ObservableObject {
 
     init() {
         direct.relay = relay
+        direct.remix = remix
+        remix.relay = relay
         liveActivity.relay = relay
         // Views observe AppState only; re-emit the direct player's
         // changes so the Now Playing UI follows it in direct mode.
         direct.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        remix.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
         // Keep the Live Activity in step with track / play-state

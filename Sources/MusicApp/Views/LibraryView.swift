@@ -18,31 +18,45 @@ struct LibraryView: View {
                         systemImage: "arrow.down.circle",
                         description: Text("設定タブで「直接再生（MAを経由しない）」をONにすると、保存した曲をここで再生できます。")
                     )
-                } else if player.savedTracks.isEmpty {
-                    ContentUnavailableView(
-                        "保存した曲はまだありません",
-                        systemImage: "arrow.down.circle",
-                        description: Text("直接再生で曲を流して、再生中の画面にある ↓ ボタンを押すと保存されます。保存した曲はオフラインでも再生できます。")
-                    )
                 } else {
                     List {
+                        // ドパガキRemix playlist entry, always first:
+                        // generated remixes of the saved tracks live
+                        // behind this row, not mixed into the list.
                         Section {
-                            ForEach(Array(player.savedTracks.enumerated()), id: \.element.id) { idx, track in
-                                LibraryRow(track: track, isCurrent: track.videoId == player.currentTrack?.videoId)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        Task { await state.playDirectList(player.savedTracks, index: idx) }
-                                    }
-                            }
-                            .onDelete { offsets in
-                                for i in offsets {
-                                    player.removeFromLibrary(player.savedTracks[i])
-                                }
+                            NavigationLink {
+                                RemixView()
+                            } label: {
+                                RemixEntryRow()
                             }
                         }
                         .listRowBackground(Color.white.opacity(0.06))
+                        if player.savedTracks.isEmpty {
+                            Section {
+                                Text("保存した曲はまだありません。直接再生で曲を流して、再生中の画面にある ↓ ボタンを押すと保存され、ドパガキRemixも自動で生成されます。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .listRowBackground(Color.white.opacity(0.06))
+                        } else {
+                            Section {
+                                ForEach(Array(player.savedTracks.enumerated()), id: \.element.id) { idx, track in
+                                    LibraryRow(track: track, isCurrent: track.videoId == player.currentTrack?.videoId)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            Task { await state.playDirectList(player.savedTracks, index: idx) }
+                                        }
+                                }
+                                .onDelete { offsets in
+                                    for i in offsets {
+                                        player.removeFromLibrary(player.savedTracks[i])
+                                    }
+                                }
+                            }
+                            .listRowBackground(Color.white.opacity(0.06))
+                        }
                     }
                     .scrollContentBackground(.hidden)
+                    .task { await state.remix.refresh() }
                 }
             }
             .background { AppBackground() }
@@ -52,7 +66,7 @@ struct LibraryView: View {
     }
 }
 
-private struct LibraryRow: View {
+struct LibraryRow: View {
     let track: DirectTrack
     let isCurrent: Bool
 
@@ -104,5 +118,45 @@ private struct LibraryRow: View {
         Image(systemName: "music.note")
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The ドパガキRemix entry row at the top of the saved tab, with a
+/// one-line generation summary (done / in flight / failed).
+private struct RemixEntryRow: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "bolt.fill")
+                .font(.title3)
+                .foregroundStyle(appAccentOn)
+                .frame(width: 56, height: 56)
+                .background(Color.white.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("ドパガキRemix").fontWeight(.bold)
+                Text(summary)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if activeCount > 0 {
+                ProgressView()
+            }
+        }
+    }
+
+    private var saved: [DirectTrack] { state.direct.savedTracks }
+    private var activeCount: Int {
+        saved.filter { state.remix.status(for: $0)?.isActive == true }.count
+    }
+    private var summary: String {
+        let done = saved.filter { state.remix.isPlayable($0) }.count
+        let failed = saved.filter { state.remix.status(for: $0)?.state == "failed" }.count
+        if saved.isEmpty { return "保存した曲から自動で生成されます" }
+        var parts = ["再生可能 \(done)/\(saved.count)曲"]
+        if activeCount > 0 { parts.append("生成中 \(activeCount)曲") }
+        if failed > 0 { parts.append("失敗 \(failed)曲") }
+        return parts.joined(separator: "・")
     }
 }

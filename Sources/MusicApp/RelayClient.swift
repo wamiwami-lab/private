@@ -94,6 +94,60 @@ final class RelayClient: Sendable {
         return (root["tracks"]?.array ?? []).compactMap { DirectTrack(relayJSON: $0) }
     }
 
+    // MARK: - ドパガキRemix generation (relay /remix*)
+
+    /// Enqueue a remix generation job for a saved track. Idempotent
+    /// on the relay: an existing queued/running/done job is returned
+    /// as-is, a failed one is re-queued. Returns nil on transport
+    /// failure (the next status refresh reconciles).
+    func submitRemix(track: DirectTrack) async -> RemixJobStatus? {
+        await remixPOST(path: "/remix", body: [
+            "videoId": track.videoId, "title": track.title,
+            "artist": track.artist,
+        ])
+    }
+
+    /// Re-queue a failed remix job.
+    func retryRemix(videoId: String) async -> RemixJobStatus? {
+        await remixPOST(path: "/remix/retry", body: ["videoId": videoId])
+    }
+
+    private func remixPOST(path: String, body: [String: String]) async -> RemixJobStatus? {
+        guard let url = URL(string: baseURL + path),
+              let data = try? JSONSerialization.data(withJSONObject: body)
+        else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = data
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 15
+        guard let (respData, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let raw = try? JSONSerialization.jsonObject(with: respData)
+        else { return nil }
+        return RemixJobStatus(relayJSON: JSONValue.from(raw))
+    }
+
+    /// All remix jobs the relay knows about, oldest first. One call
+    /// feeds the whole remix playlist screen. Returns nil on failure
+    /// so the caller keeps its previous statuses.
+    func remixList() async -> [RemixJobStatus]? {
+        guard let url = URL(string: baseURL + "/remix/list") else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 15
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let raw = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        let root = JSONValue.from(raw)
+        return (root["jobs"]?.array ?? []).compactMap { RemixJobStatus(relayJSON: $0) }
+    }
+
+    /// The relay URL the generated remix mp3 is downloaded from.
+    func remixFileURL(videoId: String) -> URL? {
+        URL(string: "\(baseURL)/remix/file?v=\(videoId)")
+    }
+
     /// Whole-track waveform peaks from the relay (240 values,
     /// 0...255), for the Live Activity's Dynamic Island waveform.
     /// The first call for an uncached track makes the relay download
@@ -168,4 +222,35 @@ struct HomeShelf: Identifiable, Sendable {
     /// The shelf's playable items as a direct-route queue, in
     /// shelf order.
     var playableTracks: [DirectTrack] { items.compactMap { $0.directTrack } }
+}
+
+/// One ドパガキRemix generation job on the relay (POST /remix,
+/// GET /remix/status, GET /remix/list share this shape).
+struct RemixJobStatus: Identifiable, Sendable, Equatable {
+    let videoId: String
+    let title: String
+    let artist: String
+    /// queued | running | done | failed | none
+    let state: String
+    /// Human-readable progress stage while queued/running.
+    let stage: String
+    let error: String?
+    let queuedAt: Double?
+    let finishedAt: Double?
+
+    var id: String { videoId }
+    var isActive: Bool { state == "queued" || state == "running" }
+
+    init?(relayJSON v: JSONValue) {
+        guard let videoId = v["videoId"]?.string, let state = v["state"]?.string
+        else { return nil }
+        self.videoId = videoId
+        self.title = v["title"]?.string ?? ""
+        self.artist = v["artist"]?.string ?? ""
+        self.state = state
+        self.stage = v["stage"]?.string ?? ""
+        self.error = v["error"]?.string
+        self.queuedAt = v["queuedAt"]?.double
+        self.finishedAt = v["finishedAt"]?.double
+    }
 }

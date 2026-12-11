@@ -41,6 +41,9 @@ final class DirectPlayer: ObservableObject {
 
     /// Set by AppState; the relay client knows the server address.
     var relay: RelayClient?
+    /// Set by AppState; notified after a track is saved so a
+    /// ドパガキRemix generation job can be queued (auto-generate).
+    var remix: RemixManager?
 
     init() {
         loadLibrary()
@@ -403,17 +406,36 @@ final class DirectPlayer: ObservableObject {
         // The relay serves FLAC (Opus source in a lossless wrap) when
         // it can, AAC m4a otherwise; accept either cache entry. FLAC
         // is checked first so an upgraded copy wins over a stale m4a.
-        for ext in ["flac", "m4a"] {
+        for ext in ["flac", "m4a", "mp3"] {
             let p = dir.appendingPathComponent(track.videoId + "." + ext)
             if FileManager.default.fileExists(atPath: p.path) { return p }
         }
         if let task = inflight[track.videoId] { return await task.value }
-        guard let url = relay?.trackURL(videoId: track.videoId) else { return nil }
+        // Remix tracks carry the synthetic id remix-<videoId> and
+        // are normally pre-downloaded into the library by
+        // RemixManager; if one is played before that (or the file
+        // was purged), fetch the generated mp3 from /remix/file
+        // instead of asking /track for a video that does not exist.
+        let remixOriginal = RemixManager.originalId(fromRemixId: track.videoId)
+        let url: URL?
+        if let remixOriginal {
+            url = relay?.remixFileURL(videoId: remixOriginal)
+        } else {
+            url = relay?.trackURL(videoId: track.videoId)
+        }
+        guard let url else { return nil }
         let task = Task { () -> URL? in
             do {
                 let (tmp, resp) = try await URLSession.shared.download(from: url)
                 guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-                let ext = (resp.mimeType?.contains("flac") ?? false) ? "flac" : "m4a"
+                let ext: String
+                if remixOriginal != nil || (resp.mimeType?.contains("mpeg") ?? false) {
+                    ext = "mp3"
+                } else if resp.mimeType?.contains("flac") ?? false {
+                    ext = "flac"
+                } else {
+                    ext = "m4a"
+                }
                 let dest = dir.appendingPathComponent(track.videoId + "." + ext)
                 try? FileManager.default.removeItem(at: dest)
                 try FileManager.default.moveItem(at: tmp, to: dest)
@@ -467,7 +489,9 @@ final class DirectPlayer: ObservableObject {
     }
 
     private func libraryFile(for videoId: String) -> URL? {
-        for ext in ["flac", "m4a"] {
+        // mp3 = generated ドパガキRemix files (remix-<videoId>.mp3),
+        // downloaded into this same folder by RemixManager.
+        for ext in ["flac", "m4a", "mp3"] {
             let p = libraryDirectory().appendingPathComponent(videoId + "." + ext)
             if FileManager.default.fileExists(atPath: p.path) { return p }
         }
@@ -488,6 +512,9 @@ final class DirectPlayer: ObservableObject {
         guard FileManager.default.fileExists(atPath: dest.path) else { return }
         savedTracks.append(track)
         persistLibrary()
+        // The single save entry point (bulk save funnels through
+        // here too): queue the ドパガキRemix generation job.
+        remix?.handleSaved(track)
     }
 
     func removeFromLibrary(_ track: DirectTrack) {
