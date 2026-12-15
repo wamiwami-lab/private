@@ -1,6 +1,6 @@
 import Foundation
 
-/// Relay endpoints and the shared app token.
+/// Relay endpoints. The shared token is entered in Settings and kept in the Keychain (TokenStore).
 ///
 /// The relay runs on the home server (K70). The tailnet address works from
 /// anywhere (home, library) while the iPhone's Tailscale is on; the LAN
@@ -12,6 +12,4 @@ enum Config {
         URL(string: "http://192.168.11.100:55226")!,  // K70 via home LAN
     ]
 
-    /// Shared token for the camera-app intake (also stored server-side).
-    static let appToken = "77b7d6c3d2522c10fed5c83bb50fe1b63d054196b7a6c7dd"
 }

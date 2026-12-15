@@ -1,6 +1,6 @@
 import Foundation
 
-/// ドパガキRemix: every saved track gets a generated remix on the K70
+/// Remix: every saved track gets a generated remix on the K70
 /// relay (serial queue there), and the finished mp3 is downloaded
 /// into the same Documents/direct-library folder as the saved
 /// originals, under the synthetic id `remix-<videoId>`. That makes a
@@ -48,7 +48,7 @@ final class RemixManager: ObservableObject {
     func remixTrack(for track: DirectTrack) -> DirectTrack {
         DirectTrack(
             videoId: Self.remixId(for: track.videoId),
-            title: track.title + " (ドパガキRemix)",
+            title: track.title + " (Remix)",
             artist: track.artist,
             album: track.album,
             duration: track.duration,

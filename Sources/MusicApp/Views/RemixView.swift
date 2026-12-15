@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// ドパガキRemix playlist: one row per saved track, showing its
+/// Remix playlist: one row per saved track, showing its
 /// generation state on the relay. Finished remixes play through the
 /// direct player as remix-<videoId> tracks (queue = the playable
 /// remixes in saved order). Statuses refresh on appear and every
@@ -24,7 +24,7 @@ struct RemixView: View {
                 ContentUnavailableView(
                     "保存した曲はまだありません",
                     systemImage: "bolt.fill",
-                    description: Text("曲を保存すると、ドパガキRemixが自動で生成されてここに並びます。")
+                    description: Text("曲を保存すると、Remixが自動で生成されてここに並びます。")
                 )
             } else {
                 List {
@@ -52,7 +52,7 @@ struct RemixView: View {
             }
         }
         .background { AppBackground() }
-        .navigationTitle("ドパガキRemix")
+        .navigationTitle("Remix")
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task {
             // Poll while visible; .task cancels on disappear.

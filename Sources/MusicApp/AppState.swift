@@ -10,7 +10,7 @@ final class AppState: ObservableObject {
     let sendspin = SendspinService()
     let relay = RelayClient()
     let direct = DirectPlayer()
-    /// ドパガキRemix generation jobs on the relay + downloaded
+    /// Remix generation jobs on the relay + downloaded
     /// remix files (the remix playlist in the saved tab).
     let remix = RemixManager()
     /// Dynamic Island Live Activity for the direct route (pixel

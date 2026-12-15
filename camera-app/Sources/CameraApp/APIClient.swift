@@ -63,7 +63,7 @@ enum APIClient {
         }
         let requestId = UUID().uuidString
         var body: [String: Any] = [
-            "token": Config.appToken,
+            "token": TokenStore.token,
             "image_base64": data.base64EncodedString(),
             "request_id": requestId,
         ]
@@ -102,7 +102,7 @@ enum APIClient {
             do {
                 components = URLComponents(url: base.appendingPathComponent("listphotoquestions"),
                                            resolvingAgainstBaseURL: false)
-                components?.queryItems = [URLQueryItem(name: "token", value: Config.appToken)]
+                components?.queryItems = [URLQueryItem(name: "token", value: TokenStore.token)]
                 guard let url = components?.url else { throw APIError.badResponse }
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 15

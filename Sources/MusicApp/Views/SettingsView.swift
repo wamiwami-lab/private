@@ -37,12 +37,12 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     LabeledContent("中継サーバーの状態", value: state.direct.statusText)
                 }
-                Section("ドパガキRemix") {
+                Section("Remix") {
                     Toggle("保存時に自動生成", isOn: Binding(
                         get: { state.remix.autoGenerate },
                         set: { state.remix.autoGenerate = $0 }
                     ))
-                    Text("曲を保存すると、K70の中継サーバーでドパガキRemixを生成して保存済みタブの「ドパガキRemix」に並べます。生成は1曲ずつ順番に行われ、再生には影響しません。")
+                    Text("曲を保存すると、K70の中継サーバーでRemixを生成して保存済みタブの「Remix」に並べます。生成は1曲ずつ順番に行われ、再生には影響しません。")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("保存済みの曲を一括生成（\(state.direct.savedTracks.count)曲）") {
                         Task { await state.remix.submitAll(state.direct.savedTracks) }

@@ -26,6 +26,12 @@ struct RootView: View {
                     Label("履歴", systemImage: "clock.arrow.circlepath")
                 }
                 .tag(1)
+
+            SettingsView()
+                .tabItem {
+                    Label("設定", systemImage: "gearshape.fill")
+                }
+                .tag(2)
         }
         .tint(.teal)
     }

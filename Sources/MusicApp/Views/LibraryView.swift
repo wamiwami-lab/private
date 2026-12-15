@@ -20,7 +20,7 @@ struct LibraryView: View {
                     )
                 } else {
                     List {
-                        // ドパガキRemix playlist entry, always first:
+                        // Remix playlist entry, always first:
                         // generated remixes of the saved tracks live
                         // behind this row, not mixed into the list.
                         Section {
@@ -33,7 +33,7 @@ struct LibraryView: View {
                         .listRowBackground(Color.white.opacity(0.06))
                         if player.savedTracks.isEmpty {
                             Section {
-                                Text("保存した曲はまだありません。直接再生で曲を流して、再生中の画面にある ↓ ボタンを押すと保存され、ドパガキRemixも自動で生成されます。")
+                                Text("保存した曲はまだありません。直接再生で曲を流して、再生中の画面にある ↓ ボタンを押すと保存され、Remixも自動で生成されます。")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             .listRowBackground(Color.white.opacity(0.06))
@@ -121,7 +121,7 @@ struct LibraryRow: View {
     }
 }
 
-/// The ドパガキRemix entry row at the top of the saved tab, with a
+/// The Remix entry row at the top of the saved tab, with a
 /// one-line generation summary (done / in flight / failed).
 private struct RemixEntryRow: View {
     @EnvironmentObject var state: AppState
@@ -135,7 +135,7 @@ private struct RemixEntryRow: View {
                 .background(Color.white.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 3) {
-                Text("ドパガキRemix").fontWeight(.bold)
+                Text("Remix").fontWeight(.bold)
                 Text(summary)
                     .font(.caption).foregroundStyle(.secondary)
             }
