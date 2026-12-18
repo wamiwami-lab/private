@@ -3,6 +3,7 @@ import SwiftUI
 struct NowPlayingView: View {
     @EnvironmentObject var state: AppState
     @State private var showQueue = false
+    @State private var showEQ = false
 
     /// Direct route only: is the playing track already in the
     /// persistent saved library?
@@ -44,6 +45,12 @@ struct NowPlayingView: View {
                 } else {
                     QueueView()
                 }
+            }
+            .sheet(isPresented: $showEQ) {
+                NavigationStack {
+                    EQView()
+                }
+                .environmentObject(state)
             }
         }
     }
@@ -133,6 +140,16 @@ struct NowPlayingView: View {
                 .accessibilityLabel("リピート")
                 .accessibilityValue(state.npRepeat == "one" ? "1曲" : state.npRepeat == "all" ? "全曲" : "オフ")
                 .accessibilityAddTraits(state.npRepeat == "off" ? [] : [.isSelected])
+                Button {
+                    showEQ = true
+                } label: {
+                    Image(systemName: "slider.vertical.3")
+                        .foregroundStyle(state.eqSettings.isCustomized ? appAccentOn : .white.opacity(0.75))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("イコライザー")
+                .accessibilityValue(state.eqSettings.isCustomized ? "カスタム" : "perfect")
                 if state.directMode {
                     Button {
                         Task {

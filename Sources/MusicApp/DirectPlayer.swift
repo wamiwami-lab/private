@@ -41,8 +41,21 @@ final class DirectPlayer: ObservableObject {
 
     /// Set by AppState; the relay client knows the server address.
     var relay: RelayClient?
+    /// Set by AppState; the user's slider-adjusted EQ gains. Read
+    /// when the engine is built; later changes arrive live through
+    /// applyEQGains (AppState subscribes to EQSettings).
+    var eqSettings: EQSettings?
+
+    /// Apply slider gains to the live EQ unit. Safe before the
+    /// engine is set up too: the unit keeps the values and setup
+    /// reads the same store, so nothing is lost either way.
+    func applyEQGains(_ gains: [Double]) {
+        for (i, g) in gains.enumerated() where eq.bands.indices.contains(i) {
+            eq.bands[i].gain = Float(g)
+        }
+    }
     /// Set by AppState; notified after a track is saved so a
-    /// ドパガキRemix generation job can be queued (auto-generate).
+    /// Remix generation job can be queued (auto-generate).
     var remix: RemixManager?
 
     init() {
@@ -87,7 +100,7 @@ final class DirectPlayer: ObservableObject {
             let p = eq.bands[i]
             p.filterType = .parametric
             p.frequency = Float(band.1)
-            p.gain = Float(band.2)
+            p.gain = Float(eqSettings?.gainsDb[i] ?? band.2)
             p.bandwidth = Float(Self.bandwidthOctaves(q: band.3))
             p.bypass = false
         }
@@ -489,7 +502,7 @@ final class DirectPlayer: ObservableObject {
     }
 
     private func libraryFile(for videoId: String) -> URL? {
-        // mp3 = generated ドパガキRemix files (remix-<videoId>.mp3),
+        // mp3 = generated Remix files (remix-<videoId>.mp3),
         // downloaded into this same folder by RemixManager.
         for ext in ["flac", "m4a", "mp3"] {
             let p = libraryDirectory().appendingPathComponent(videoId + "." + ext)
@@ -513,7 +526,7 @@ final class DirectPlayer: ObservableObject {
         savedTracks.append(track)
         persistLibrary()
         // The single save entry point (bulk save funnels through
-        // here too): queue the ドパガキRemix generation job.
+        // here too): queue the Remix generation job.
         remix?.handleSaved(track)
     }
 

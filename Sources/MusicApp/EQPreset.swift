@@ -33,16 +33,20 @@ enum EQPreset {
     /// Build a full DSP config for `playerID` by taking the player's current
     /// config (fetched via MAClient.dspConfig) and replacing/adding the
     /// parametric EQ with this preset. Other filter types are preserved.
-    static func config(current: JSONValue, outputGain: Double = outputGainIPhone) -> JSONValue {
+    /// `gains` overrides the per-band gains (the user's slider values
+    /// from EQSettings); frequencies and Q stay from the preset.
+    static func config(current: JSONValue, outputGain: Double = outputGainIPhone,
+                       gains: [Double]? = nil) -> JSONValue {
         var filters: [JSONValue] = []
         if let existing = current["filters"]?.array {
             filters = existing.filter { $0["type"]?.string != "parametric_eq" }
         }
-        let bandObjs: [JSONValue] = bands.map { (type, freq, gain, q) in
-            .object([
+        let bandObjs: [JSONValue] = bands.enumerated().map { (i, band) in
+            let (type, freq, gain, q) = band
+            return .object([
                 "type": .string(type),
                 "frequency": .number(freq),
-                "gain": .number(gain),
+                "gain": .number(gains.flatMap { i < $0.count ? $0[i] : nil } ?? gain),
                 "q": .number(q),
             ])
         }

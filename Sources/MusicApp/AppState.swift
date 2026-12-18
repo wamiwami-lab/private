@@ -10,6 +10,9 @@ final class AppState: ObservableObject {
     let sendspin = SendspinService()
     let relay = RelayClient()
     let direct = DirectPlayer()
+    /// User-adjustable EQ band gains (slider UI in EQView).
+    /// Persisted by EQSettings itself; feeds both playback routes.
+    let eqSettings = EQSettings()
     /// Remix generation jobs on the relay + downloaded
     /// remix files (the remix playlist in the saved tab).
     let remix = RemixManager()
@@ -82,6 +85,16 @@ final class AppState: ObservableObject {
     init() {
         direct.relay = relay
         direct.remix = remix
+        direct.eqSettings = eqSettings
+        // Slider moves land on the direct route's live EQ unit the
+        // moment they happen, and views that only observe AppState
+        // still refresh (EQ entry points show a "custom" state).
+        eqSettings.$gainsDb
+            .sink { [weak self] gains in self?.direct.applyEQGains(gains) }
+            .store(in: &cancellables)
+        eqSettings.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         remix.relay = relay
         liveActivity.relay = relay
         // Views observe AppState only; re-emit the direct player's
@@ -718,13 +731,15 @@ final class AppState: ObservableObject {
         await refresh()
     }
 
-    /// Apply the "perfect" EQ preset (iPhone output gain -11 dB) to this
-    /// app's own player via the DSP config API.
-    func applyPerfectEQ() async {
+    /// Apply the current EQ slider gains (the "perfect" preset's
+    /// frequencies/Q, iPhone output gain -11 dB) to this app's own
+    /// MA player via the DSP config API. The direct route does not
+    /// need this — its EQ unit follows the sliders live.
+    func applyEQToPlayer() async {
         guard let pid = ownPlayer?.id else { return }
         do {
             let current = try await ma.dspConfig(playerID: pid)
-            try await ma.saveDSP(playerID: pid, config: EQPreset.config(current: current))
+            try await ma.saveDSP(playerID: pid, config: EQPreset.config(current: current, gains: eqSettings.gainsDb))
         } catch {
             errorText = "EQの適用に失敗しました: \(error.localizedDescription)"
         }

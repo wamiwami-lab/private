@@ -57,6 +57,16 @@ struct SettingsView: View {
                     Button("再接続") { Task { await state.connect() } }
                 }
                 Section("イコライザー") {
+                    NavigationLink {
+                        EQView()
+                    } label: {
+                        HStack {
+                            Text("EQを調整（スライダー）")
+                            Spacer()
+                            Text(state.eqSettings.isCustomized ? "カスタム" : "perfect")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     if state.directMode {
                         Toggle("EQを無効化（バイパス）", isOn: Binding(
                             get: { state.direct.eqBypass },
@@ -68,13 +78,13 @@ struct SettingsView: View {
                         ), in: -6...6, step: 1) {
                             Text("音量の底上げ（\(state.direct.gainTrimDb >= 0 ? "+" : "")\(Int(state.direct.gainTrimDb)) dB）")
                         }
-                        Text("直接再生では『perfect』プリセット（出力 -11dB）が常時かかっています。バイパスで素の音と聴き比べできます。音量の底上げは、MA経由より小さく感じる場合の調整用です。上げすぎると大きな音の曲で音が割れることがあります。")
+                        Text("直接再生ではEQ（初期値は『perfect』プリセット、出力 -11dB）が常時かかっています。スライダーの調整はその場で音に反映され、自動で保存されます。バイパスで素の音と聴き比べできます。音量の底上げは、MA経由より小さく感じる場合の調整用です。上げすぎると大きな音の曲で音が割れることがあります。")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Button("EQプリセット『perfect』を適用（出力 -11dB）") {
-                            Task { await state.applyPerfectEQ() }
+                        Button("現在のEQをMAプレイヤーに適用（出力 -11dB）") {
+                            Task { await state.applyEQToPlayer() }
                         }
-                        Text("このアプリ自身のプレイヤーにだけ適用します。Echo やテレビの設定は変更しません。")
+                        Text("スライダーで調整したEQを、このアプリ自身のプレイヤーにだけ適用します。Echo やテレビの設定は変更しません。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
