@@ -6,7 +6,8 @@ struct CameraView: View {
 
     @StateObject private var camera = CameraManager()
     @State private var editorSeed: EditorSeed?
-    @State private var pickerItem: PhotosPickerItem?
+    @State private var batchSeed: BatchSeed?
+    @State private var pickerItems: [PhotosPickerItem] = []
 
     var body: some View {
         ZStack {
@@ -18,7 +19,9 @@ struct CameraView: View {
             VStack {
                 Spacer()
                 HStack(alignment: .center) {
-                    PhotosPicker(selection: $pickerItem, matching: .images) {
+                    PhotosPicker(selection: $pickerItems,
+                                 maxSelectionCount: BatchSendView.maxCount,
+                                 matching: .images) {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.system(size: 26))
                             .foregroundStyle(.white)
@@ -64,18 +67,31 @@ struct CameraView: View {
         }
         .onAppear { camera.start() }
         .onDisappear { camera.stop() }
-        .onChange(of: pickerItem) { _, item in
-            guard let item else { return }
+        .onChange(of: pickerItems) { _, items in
+            guard !items.isEmpty else { return }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   let image = UIImage(data: data) {
-                    editorSeed = EditorSeed(image: image.normalizedOrientation())
+                var images: [UIImage] = []
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let image = UIImage(data: data) {
+                        images.append(image.normalizedOrientation())
+                    }
                 }
-                pickerItem = nil
+                pickerItems = []
+                if images.count == 1 {
+                    editorSeed = EditorSeed(image: images[0])
+                } else if images.count > 1 {
+                    batchSeed = BatchSeed(images: images)
+                }
             }
         }
         .fullScreenCover(item: $editorSeed) { seed in
             EditorView(image: seed.image) {
+                switchToHistory()
+            }
+        }
+        .fullScreenCover(item: $batchSeed) { seed in
+            BatchSendView(initialImages: seed.images) {
                 switchToHistory()
             }
         }
@@ -85,4 +101,9 @@ struct CameraView: View {
 private struct EditorSeed: Identifiable {
     let id = UUID()
     let image: UIImage
+}
+
+private struct BatchSeed: Identifiable {
+    let id = UUID()
+    let images: [UIImage]
 }
