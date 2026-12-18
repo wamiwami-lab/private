@@ -37,6 +37,44 @@ enum APIClient {
         let error: String?
     }
 
+    private struct PairResponse: Decodable {
+        let ok: Bool
+        let token: String?
+        let error: String?
+    }
+
+    /// One-tap pairing: while a pairing window is open on the relay
+    /// (opened by the operator, valid 10 minutes, single use), fetch the
+    /// shared token directly and store it in the Keychain. The token is
+    /// never shown on screen.
+    static func pair() async throws {
+        let payload = Data("{}".utf8)
+        var lastError: Error = APIError.badResponse
+        for base in Config.relayBaseURLs {
+            do {
+                var request = URLRequest(url: base.appendingPathComponent("pairing/claim"))
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = payload
+                request.timeoutInterval = 15
+                let (responseData, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    throw APIError.badResponse
+                }
+                let decoded = try JSONDecoder().decode(PairResponse.self, from: responseData)
+                if http.statusCode == 200, decoded.ok, let token = decoded.token, !token.isEmpty {
+                    TokenStore.token = token
+                    return
+                }
+                throw APIError.server(decoded.error ?? "ペアリングに失敗しました（\(http.statusCode)）")
+            } catch {
+                lastError = error
+                continue
+            }
+        }
+        throw lastError
+    }
+
     /// Downscale to a long edge of at most 2000px and JPEG-encode (~0.8).
     static func encodeForUpload(_ image: UIImage) -> Data? {
         let maxEdge: CGFloat = 2000

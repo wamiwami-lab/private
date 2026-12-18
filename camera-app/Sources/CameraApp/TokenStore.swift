@@ -45,10 +45,45 @@ enum TokenStore {
 struct SettingsView: View {
     @State private var token = TokenStore.token
     @State private var saved = false
+    @State private var pairing = false
+    @State private var pairingMessage: String?
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("ペアリング") {
+                    Button {
+                        pairing = true
+                        pairingMessage = nil
+                        Task {
+                            do {
+                                try await APIClient.pair()
+                                token = TokenStore.token
+                                pairingMessage = "ペアリングしました。トークンを保存しました。"
+                            } catch {
+                                pairingMessage = "ペアリングできませんでした。窓が開いているか確認してください。（\(error.localizedDescription)）"
+                            }
+                            pairing = false
+                        }
+                    } label: {
+                        HStack {
+                            Text("ペアリング")
+                            if pairing {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(pairing)
+                    if let pairingMessage {
+                        Text(pairingMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("運用側でペアリング窓が開いている間（10分・1回限り）だけ使えます。トークンは画面に表示されず、Keychainに直接保存されます。初回とトークン変更時のみ必要です。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 Section("リレートークン") {
                     SecureField("トークン", text: $token)
                         .autocorrectionDisabled()
