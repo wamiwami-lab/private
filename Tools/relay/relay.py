@@ -588,15 +588,41 @@ def search_data(query):
     return {"results": songs}
 
 
+_ytm_suggest = None
+_ytm_suggest_guard = threading.Lock()
+
+
+def _suggest_client(rebuild=False):
+    """Dedicated ytmusicapi client for suggestions.
+
+    Suggestions do not share the search client: a long-lived client
+    can land in a state where YouTube returns an empty suggestions
+    section for every query while search keeps working (observed
+    live 2026-12-20 in the relay process; a fresh client worked
+    immediately). The dedicated client is rebuilt on empty results.
+    """
+    global _ytm_suggest
+    with _ytm_suggest_guard:
+        if _ytm_suggest is None or rebuild:
+            from ytmusicapi import YTMusic
+
+            _ytm_suggest = YTMusic()
+        return _ytm_suggest
+
+
 def suggest_data(query):
     """Search suggestions for /suggest (typing-time candidates).
 
     ytmusicapi's get_search_suggestions returns plain strings by
     default, or dicts with a "text" field when detailed runs are
     requested; accept both. Blank and duplicate entries are dropped
-    and the list is capped so the app can show it as-is.
+    and the list is capped so the app can show it as-is. An empty
+    first response triggers one retry on a rebuilt client (see
+    _suggest_client).
     """
-    raw = ytmusic().get_search_suggestions(query) or []
+    raw = _suggest_client().get_search_suggestions(query) or []
+    if not raw:
+        raw = _suggest_client(rebuild=True).get_search_suggestions(query) or []
     out = []
     seen = set()
     for item in raw:

@@ -18,7 +18,12 @@ import pytest
 RELAY_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RELAY_DIR))
 
-import relay  # noqa: E402
+# NOTE: relay is imported lazily inside the fixture, never at
+# module scope. test_remix_queue's fixture sets REMIX_DIR before
+# importing relay and relies on that being the first import; a
+# collection-time import here would bind the module to the default
+# REMIX_DIR and pollute both suites (jobs persisted in the repo
+# tree, later runs seeing stale "done" jobs).
 
 
 def _song(video_id, title):
@@ -47,16 +52,24 @@ class FakeYT:
 
 
 @pytest.fixture
-def fake(monkeypatch):
+def relay():
+    import relay as module
+
+    return module
+
+
+@pytest.fixture
+def fake(relay, monkeypatch):
     def install(results=(), suggestions=()):
         client = FakeYT(results, suggestions)
         monkeypatch.setattr(relay, "ytmusic", lambda: client)
+        monkeypatch.setattr(relay, "_suggest_client", lambda rebuild=False: client)
         return client
 
     return install
 
 
-def test_search_collapses_duplicate_video_ids(fake):
+def test_search_collapses_duplicate_video_ids(relay, fake):
     fake(results=[
         _song("aaa", "Song A"),
         _song("bbb", "Song B"),
@@ -70,7 +83,7 @@ def test_search_collapses_duplicate_video_ids(fake):
     assert out["results"][0]["title"] == "Song A"
 
 
-def test_search_drops_missing_video_id(fake):
+def test_search_drops_missing_video_id(relay, fake):
     bad = _song("x", "No ID")
     bad["videoId"] = None
     fake(results=[bad, _song("ok", "OK")])
@@ -78,14 +91,24 @@ def test_search_drops_missing_video_id(fake):
     assert [s["videoId"] for s in out["results"]] == ["ok"]
 
 
-def test_suggest_accepts_plain_strings(fake):
+def test_suggest_accepts_plain_strings(relay, fake):
     fake(suggestions=["米津玄師", "米津玄師 lemon", "米津玄師"])
     out = relay.suggest_data("米津")
     assert out == {"suggestions": ["米津玄師", "米津玄師 lemon"]}
 
 
-def test_suggest_accepts_detailed_dicts_and_caps(fake):
+def test_suggest_accepts_detailed_dicts_and_caps(relay, fake):
     fake(suggestions=[{"text": f"候補{i}"} for i in range(15)]
          + [{"text": "  "}, {"nope": 1}, 42])
     out = relay.suggest_data("q")
     assert out["suggestions"] == [f"候補{i}" for i in range(10)]
+
+
+def test_suggest_retries_with_rebuilt_client_on_empty(relay, monkeypatch):
+    empty = FakeYT((), [])
+    full = FakeYT((), ["yoasobi", "yoasobi idol"])
+    clients = {False: empty, True: full}
+    monkeypatch.setattr(
+        relay, "_suggest_client", lambda rebuild=False: clients[rebuild])
+    out = relay.suggest_data("yoa")
+    assert out == {"suggestions": ["yoasobi", "yoasobi idol"]}
