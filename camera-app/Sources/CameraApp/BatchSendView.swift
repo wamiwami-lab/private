@@ -9,6 +9,10 @@ import SwiftUI
 /// failure only the failed photos need a retry.
 struct BatchSendView: View {
     var onSent: () -> Void
+    /// Called on dismiss with the images that were not sent (pending or
+    /// failed). The shooting flow uses it to put unsent photos back
+    /// into the staging tray; the library flow passes nil.
+    var onClose: (([UIImage]) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
@@ -42,8 +46,11 @@ struct BatchSendView: View {
 
     static let maxCount = 10
 
-    init(initialImages: [UIImage], onSent: @escaping () -> Void) {
+    init(initialImages: [UIImage],
+         onSent: @escaping () -> Void,
+         onClose: (([UIImage]) -> Void)? = nil) {
         self.onSent = onSent
+        self.onClose = onClose
         _items = State(initialValue: initialImages.map { Item(image: $0) })
     }
 
@@ -109,6 +116,9 @@ struct BatchSendView: View {
                     }
                     addPickerItems = []
                 }
+            }
+            .onDisappear {
+                onClose?(items.filter { !$0.status.isSent }.map { $0.image })
             }
         }
     }

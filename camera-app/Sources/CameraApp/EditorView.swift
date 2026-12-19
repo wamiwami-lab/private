@@ -8,6 +8,10 @@ import SwiftUI
 struct EditorView: View {
     let image: UIImage
     var onSent: () -> Void
+    /// Staging-tray flow only: when set, "決定" hands the edited image
+    /// back to the caller instead of moving to this view's own send
+    /// step, so the photo stays in the tray until the batch is sent.
+    var onEdited: ((UIImage) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
@@ -108,7 +112,13 @@ struct EditorView: View {
                     .buttonStyle(.bordered)
                     .frame(maxWidth: .infinity)
                 Button("決定") {
-                    finalImage = rotatedImage.cropped(normalizedRect: crop) ?? rotatedImage
+                    let edited = rotatedImage.cropped(normalizedRect: crop) ?? rotatedImage
+                    if let onEdited {
+                        onEdited(edited)
+                        dismiss()
+                    } else {
+                        finalImage = edited
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .frame(maxWidth: .infinity)
