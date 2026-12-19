@@ -103,7 +103,7 @@ struct PlaylistRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Group {
-                if let s = playlist.imageURL, let url = URL(string: s) {
+                if let s = playlist.imageURL, let url = URL(string: s.upgradedArtworkURLString(large: false)) {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFill()
@@ -230,7 +230,7 @@ struct HomeShelfCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Group {
-                if let s = item.thumbnailURL, let url = URL(string: s) {
+                if let s = item.thumbnailURL, let url = URL(string: s.upgradedArtworkURLString(large: false)) {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFill()
@@ -328,7 +328,7 @@ struct RelayPlaylistView: View {
     private var header: some View {
         HStack(spacing: 14) {
             Group {
-                if let s = thumbnailURL, let url = URL(string: s) {
+                if let s = thumbnailURL, let url = URL(string: s.upgradedArtworkURLString(large: false)) {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFill()
@@ -458,7 +458,7 @@ struct PlaylistTracksView: View {
     private var header: some View {
         HStack(spacing: 14) {
             Group {
-                if let s = playlist.imageURL, let url = URL(string: s) {
+                if let s = playlist.imageURL, let url = URL(string: s.upgradedArtworkURLString(large: false)) {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFill()

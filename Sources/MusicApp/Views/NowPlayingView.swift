@@ -62,10 +62,8 @@ struct NowPlayingView: View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let urlString = state.npImageURL, let url = URL(string: urlString) {
-                    AsyncImage(url: url) { img in
-                        img.resizable().scaledToFill()
-                    } placeholder: {
+                if let urlString = state.npImageURL, URL(string: urlString) != nil {
+                    LargeArtworkImage(urlString: urlString) {
                         placeholderArt
                     }
                 } else {
@@ -110,7 +108,13 @@ struct NowPlayingView: View {
                 progressBar
             }
             transport
-            HStack(spacing: 26) {
+            // 副操作行は幅の合計が画面幅（パディング込み）を超えないこと。
+            // EQ ボタン追加（97ee65d1）で最小幅 44×6＋ラベル＋spacing 26 が
+            // 画面幅を超え、HStack のはみ出しが VStack 全体を押し広げて
+            // 曲名・時刻ラベルまで両端が切れた（2026-12-19 実機報告）。
+            // spacing を詰め、リピート状態とキュー曲数のテキストは
+            // アイコン＋アクセシビリティに寄せて幅を固定する。
+            HStack(spacing: 12) {
                 Button {
                     Task { await state.toggleShuffle() }
                 } label: {
@@ -125,17 +129,10 @@ struct NowPlayingView: View {
                 Button {
                     Task { await state.cycleRepeat() }
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: state.npRepeat == "one" ? "repeat.1" : "repeat")
-                            .foregroundStyle(state.npRepeat == "off" ? .white.opacity(0.45) : appAccentOn)
-                        if state.npRepeat != "off" {
-                            Text(state.npRepeat)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.7))
-                        }
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                    Image(systemName: state.npRepeat == "one" ? "repeat.1" : "repeat")
+                        .foregroundStyle(state.npRepeat == "off" ? .white.opacity(0.45) : appAccentOn)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("リピート")
                 .accessibilityValue(state.npRepeat == "one" ? "1曲" : state.npRepeat == "all" ? "全曲" : "オフ")
@@ -181,14 +178,10 @@ struct NowPlayingView: View {
                 Button {
                     showQueue = true
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "list.number")
-                        Text("\(state.npQueueCount) 曲")
-                            .font(.subheadline)
-                    }
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    Image(systemName: "list.number")
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("キューを表示、\(state.npQueueCount)曲")
             }

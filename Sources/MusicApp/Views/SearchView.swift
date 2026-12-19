@@ -187,7 +187,7 @@ private struct RecentTrackArtwork: View {
 
     var body: some View {
         Group {
-            if let s = imageURL, let url = URL(string: s) {
+            if let s = imageURL, let url = URL(string: s.upgradedArtworkURLString(large: false)) {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let img): img.resizable().scaledToFill()
@@ -220,7 +220,7 @@ struct TrackRow: View {
             // layout pass (44 → 56) so rows read as track entries,
             // not as a settings list.
             Group {
-                if let s = track.imageURL, let url = URL(string: s) {
+                if let s = track.imageURL, let url = URL(string: s.upgradedArtworkURLString(large: false)) {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFill()
@@ -270,7 +270,7 @@ struct DirectTrackRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Group {
-                if let s = track.thumbnailURL, let url = URL(string: s) {
+                if let s = track.thumbnailURL, let url = URL(string: s.upgradedArtworkURLString(large: false)) {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFill()

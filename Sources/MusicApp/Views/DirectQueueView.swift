@@ -84,7 +84,7 @@ private struct DirectQueueRow: View {
 
     private var artwork: some View {
         Group {
-            if let s = track.thumbnailURL, let url = URL(string: s) {
+            if let s = track.thumbnailURL, let url = URL(string: s.upgradedArtworkURLString(large: false)) {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let img): img.resizable().scaledToFill()

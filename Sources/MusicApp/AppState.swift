@@ -488,17 +488,7 @@ final class AppState: ObservableObject {
 
         // Fetch artwork in the background when the track changes.
         if let urlString = queue.currentImageURL, urlString != artworkURL {
-            artworkURL = urlString
-            artworkImage = nil
-            if let url = URL(string: urlString) {
-                Task { [weak self] in
-                    if let (data, _) = try? await URLSession.shared.data(from: url),
-                       let img = UIImage(data: data) {
-                        self?.artworkImage = img
-                        self?.updateNowPlayingInfo()
-                    }
-                }
-            }
+            loadArtwork(urlString: urlString) { [weak self] in self?.updateNowPlayingInfo() }
         }
     }
 
@@ -533,15 +523,30 @@ final class AppState: ObservableObject {
         )
 
         if let urlString = track.thumbnailURL, urlString != artworkURL {
-            artworkURL = urlString
-            artworkImage = nil
-            if let url = URL(string: urlString) {
-                Task { [weak self] in
-                    if let (data, _) = try? await URLSession.shared.data(from: url),
-                       let img = UIImage(data: data) {
-                        self?.artworkImage = img
-                        self?.updateNowPlayingInfoDirect()
-                    }
+            loadArtwork(urlString: urlString) { [weak self] in self?.updateNowPlayingInfoDirect() }
+        }
+    }
+
+    /// ロック画面用アートワークの取得。高解像度版を優先し、無い曲
+    /// （maxresdefault が存在しない等）では低解像度へ順に落とす。
+    private func loadArtwork(urlString: String, refresh: @escaping () -> Void) {
+        artworkURL = urlString
+        artworkImage = nil
+        var candidates: [String] = []
+        for c in [urlString.upgradedArtworkURLString(large: true),
+                  urlString.upgradedArtworkURLString(large: false),
+                  urlString] where !candidates.contains(c) {
+            candidates.append(c)
+        }
+        Task { [weak self] in
+            for cand in candidates {
+                guard let url = URL(string: cand) else { continue }
+                if let (data, resp) = try? await URLSession.shared.data(from: url),
+                   (resp as? HTTPURLResponse)?.statusCode == 200,
+                   let img = UIImage(data: data) {
+                    self?.artworkImage = img
+                    refresh()
+                    return
                 }
             }
         }

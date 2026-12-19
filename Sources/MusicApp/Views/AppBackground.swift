@@ -18,10 +18,8 @@ struct AppBackground: View {
                     colors: [Color(red: 0.13, green: 0.11, blue: 0.10),
                              Color(red: 0.05, green: 0.04, blue: 0.04)],
                     startPoint: .top, endPoint: .bottom)
-                if let urlString = state.queue.currentImageURL, let url = URL(string: urlString) {
-                    AsyncImage(url: url) { img in
-                        img.resizable().scaledToFill()
-                    } placeholder: {
+                if let urlString = state.queue.currentImageURL, URL(string: urlString) != nil {
+                    LargeArtworkImage(urlString: urlString) {
                         Color.clear
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
