@@ -133,6 +133,54 @@ enum APIClient {
         throw lastError
     }
 
+    /// Batch send: posts several photos as ONE group. The relay stores
+    /// them as a single item, so the group is accepted atomically (all
+    /// photos or none) and the board turns it into one question card
+    /// holding every photo. `groupId` makes the call idempotent: a
+    /// retry with the same id returns the stored group instead of
+    /// creating a duplicate.
+    static func submitPhotoGroup(_ images: [UIImage], note: String?,
+                                 groupId: String) async throws -> String {
+        var encoded: [String] = []
+        for image in images {
+            guard let data = encodeForUpload(image) else {
+                throw APIError.server("写真の変換に失敗しました。")
+            }
+            encoded.append(data.base64EncodedString())
+        }
+        var body: [String: Any] = [
+            "token": TokenStore.token,
+            "group_id": groupId,
+            "images_base64": encoded,
+        ]
+        if let note, !note.isEmpty { body["note"] = note }
+        let payload = try JSONSerialization.data(withJSONObject: body)
+
+        var lastError: Error = APIError.badResponse
+        for base in Config.relayBaseURLs {
+            do {
+                var request = URLRequest(url: base.appendingPathComponent("submitphotogroup"))
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = payload
+                request.timeoutInterval = 60
+                let (responseData, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    throw APIError.badResponse
+                }
+                let decoded = try JSONDecoder().decode(SubmitResponse.self, from: responseData)
+                if http.statusCode == 200, decoded.ok, let id = decoded.id {
+                    return id
+                }
+                throw APIError.server(decoded.error ?? "送信に失敗しました（\(http.statusCode)）")
+            } catch {
+                lastError = error
+                continue
+            }
+        }
+        throw lastError
+    }
+
     static func fetchHistory() async throws -> [HistoryItem] {
         var components: URLComponents?
         var lastError: Error = APIError.badResponse

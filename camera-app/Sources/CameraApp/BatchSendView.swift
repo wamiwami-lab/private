@@ -3,10 +3,13 @@ import SwiftUI
 
 /// Multi-photo send: pick several photos and send them together.
 ///
-/// Each photo still goes through the existing single-photo API one by
-/// one (one photo = one card on the study board; the board side is
-/// unchanged). Every photo keeps its own result, so after a partial
-/// failure only the failed photos need a retry.
+/// Photos sent in one go are posted to the relay as a single group
+/// (POST /submitphotogroup), so the study board makes ONE question
+/// card holding all of them. The relay accepts a group atomically
+/// (all photos or none), so a failed group send is retried as a whole
+/// group with the same group id — the relay deduplicates it, so a
+/// retry never creates a second card. A batch of exactly one photo
+/// uses the existing single-photo API and stays a single card.
 struct BatchSendView: View {
     var onSent: () -> Void
     /// Called on dismiss with the images that were not sent (pending or
@@ -42,6 +45,11 @@ struct BatchSendView: View {
     @State private var items: [Item]
     @State private var note = ""
     @State private var isSending = false
+    /// Idempotency key for the group endpoint. Generated once per view
+    /// and regenerated after every successful group send, so a retry
+    /// of the same unsent set reuses it (relay deduplicates) while a
+    /// later, different set gets a fresh group.
+    @State private var groupId = UUID().uuidString
     @State private var addPickerItems: [PhotosPickerItem] = []
 
     static let maxCount = 10
@@ -265,28 +273,45 @@ struct BatchSendView: View {
 
     // MARK: - Sending
 
-    /// Sends the targeted photos sequentially through the existing
-    /// single-photo API. A failure marks only that photo; the rest of
-    /// the batch continues.
+    /// Sends the targeted photos. Two or more photos go as one group
+    /// (one card on the board, accepted atomically by the relay); a
+    /// single targeted photo uses the existing single-photo API.
     private func sendBatch(retryFailedOnly: Bool) async {
         isSending = true
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let noteValue: String? = trimmed.isEmpty ? nil : trimmed
-        for index in items.indices {
-            let shouldSend: Bool
+        let targets = items.indices.filter { index in
             switch items[index].status {
-            case .failed: shouldSend = retryFailedOnly
-            case .pending: shouldSend = !retryFailedOnly
-            case .sending, .sent: shouldSend = false
+            case .failed: return retryFailedOnly
+            case .pending: return !retryFailedOnly
+            case .sending, .sent: return false
             }
-            guard shouldSend else { continue }
-            items[index].status = .sending
+        }
+        if targets.count >= 2 {
+            for index in targets { items[index].status = .sending }
             do {
-                let id = try await APIClient.submitPhoto(items[index].image, note: noteValue)
-                LocalStore.save(id: id, image: items[index].image, note: noteValue)
-                items[index].status = .sent
+                let id = try await APIClient.submitPhotoGroup(
+                    targets.map { items[$0].image }, note: noteValue, groupId: groupId)
+                // One history record per group (the board has one card);
+                // the first photo serves as its thumbnail.
+                LocalStore.save(id: id, image: items[targets[0]].image, note: noteValue)
+                for index in targets { items[index].status = .sent }
+                groupId = UUID().uuidString
             } catch {
-                items[index].status = .failed(error.localizedDescription)
+                for index in targets {
+                    items[index].status = .failed(error.localizedDescription)
+                }
+            }
+        } else {
+            for index in targets {
+                items[index].status = .sending
+                do {
+                    let id = try await APIClient.submitPhoto(items[index].image, note: noteValue)
+                    LocalStore.save(id: id, image: items[index].image, note: noteValue)
+                    items[index].status = .sent
+                } catch {
+                    items[index].status = .failed(error.localizedDescription)
+                }
             }
         }
         isSending = false
