@@ -10,7 +10,10 @@ Endpoints:
   GET /track?v=<videoId>   -> FLAC audio when the Opus source can be
                               transcoded (ffmpeg in ./bin), else m4a;
                               cached on disk, Range supported
-  GET /search?q=<query>    -> JSON song results (ytmusicapi, no auth)
+  GET /search?q=<query>    -> JSON song results (ytmusicapi, no auth);
+                              duplicate videoIds collapsed (first wins)
+  GET /suggest?q=<query>   -> JSON {suggestions: [str]} typing-time
+                              search suggestions (ytmusicapi, no auth)
   GET /playlist?id=<id>    -> JSON playlist + tracks (ytmusicapi, no auth)
   GET /waveform?v=<videoId> -> JSON {videoId, duration, peaks[240]}
                               whole-track waveform peaks for the app's
@@ -559,6 +562,55 @@ def radio_song_json(item):
         "duration": _length_seconds(item),
         "thumbnail": thumbs[-1].get("url") if thumbs else None,
     }
+
+
+def search_data(query):
+    """Song search results for /search.
+
+    YouTube Music's songs catalogue returns the same videoId more
+    than once when a track appears on several releases (single,
+    album, compilation...). Verified live 2026-12-20: the query
+    "米津玄師" returned 35 rows with 6 duplicated videoIds. The app
+    keys rows by videoId, so duplicates both look wrong (the same
+    song listed repeatedly) and break row identity. Collapse them
+    here, keeping the first (highest-ranked) occurrence and the
+    catalogue's ordering otherwise untouched.
+    """
+    results = ytmusic().search(query, filter="songs", limit=30)
+    songs = []
+    seen = set()
+    for r in results:
+        vid = r.get("videoId")
+        if not vid or vid in seen:
+            continue
+        seen.add(vid)
+        songs.append(song_json(r))
+    return {"results": songs}
+
+
+def suggest_data(query):
+    """Search suggestions for /suggest (typing-time candidates).
+
+    ytmusicapi's get_search_suggestions returns plain strings by
+    default, or dicts with a "text" field when detailed runs are
+    requested; accept both. Blank and duplicate entries are dropped
+    and the list is capped so the app can show it as-is.
+    """
+    raw = ytmusic().get_search_suggestions(query) or []
+    out = []
+    seen = set()
+    for item in raw:
+        text = item.get("text") if isinstance(item, dict) else item
+        if not isinstance(text, str):
+            continue
+        text = text.strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        out.append(text)
+        if len(out) >= 10:
+            break
+    return {"suggestions": out}
 
 
 def radio_data(video_id):
@@ -1160,6 +1212,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._track((qs.get("v") or [""])[0])
             if parsed.path == "/search":
                 return self._search((qs.get("q") or [""])[0])
+            if parsed.path == "/suggest":
+                return self._suggest((qs.get("q") or [""])[0])
             if parsed.path == "/playlist":
                 return self._playlist((qs.get("id") or [""])[0])
             if parsed.path == "/waveform":
@@ -1303,9 +1357,12 @@ class Handler(BaseHTTPRequestHandler):
     def _search(self, query):
         if not query:
             return self._error(400, "missing q")
-        results = ytmusic().search(query, filter="songs", limit=30)
-        songs = [song_json(r) for r in results if r.get("videoId")]
-        return self._json({"results": songs})
+        return self._json(search_data(query))
+
+    def _suggest(self, query):
+        if not query:
+            return self._error(400, "missing q")
+        return self._json(suggest_data(query))
 
     def _playlist(self, playlist_id):
         if not playlist_id:
